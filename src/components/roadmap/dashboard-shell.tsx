@@ -9,7 +9,9 @@ import {
   Settings,
   Share2,
   Sparkles,
+  Wallet,
 } from 'lucide-react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useMemo, useState } from 'react';
 import { authClient } from '@/lib/auth-client';
@@ -152,6 +154,12 @@ export function DashboardShell({ initialWorkspaceId }: { initialWorkspaceId: str
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <Link href="/plan">
+              <Button variant="outline" size="sm">
+                <Wallet className="h-4 w-4 text-[#0F766E]" />
+                <span className="hidden sm:inline">Budget Planner</span>
+              </Button>
+            </Link>
             <Button
               variant="outline"
               size="sm"

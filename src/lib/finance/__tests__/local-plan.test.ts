@@ -1,0 +1,102 @@
+import { describe, expect, it } from 'vitest';
+import { computeLocalPlanSummary, type LocalGoal, type LocalIncome, type LocalOutcome } from '../index';
+
+describe('Local Budget Planner Engine', () => {
+  const goals: LocalGoal[] = [
+    {
+      id: 'g1',
+      title: 'Dana Darurat',
+      category: 'emergency',
+      targetAmount: 30_000_000,
+      currentBalance: 10_000_000,
+      expectedAnnualYieldBps: 0,
+    },
+    {
+      id: 'g2',
+      title: 'Dana Nikah',
+      category: 'wedding',
+      targetAmount: 100_000_000,
+      currentBalance: 0,
+      expectedAnnualYieldBps: 500,
+    },
+  ];
+
+  const incomes: LocalIncome[] = [
+    { id: 'i1', source: 'Gaji Utama', amount: 12_000_000 },
+    { id: 'i2', source: 'Freelance', amount: 3_000_000 },
+  ];
+
+  it('computes multiple income totals, outcome percentages, and excludes unbudgeted goals', () => {
+    const outcomes: LocalOutcome[] = [
+      { id: 'o1', title: 'Biaya Hidup', type: 'expense', amount: 6_000_000 },
+      { id: 'o2', title: 'Dana Darurat', type: 'goal', goalId: 'g1', amount: 5_000_000 },
+    ];
+
+    const summary = computeLocalPlanSummary({
+      goals,
+      incomes,
+      outcomes,
+      todayIso: '2026-01-01',
+    });
+
+    expect(summary.totalIncome).toBe(15_000_000);
+    expect(summary.totalExpenseOutcome).toBe(6_000_000);
+    expect(summary.totalGoalOutcome).toBe(5_000_000);
+    expect(summary.totalOutcome).toBe(11_000_000);
+    expect(summary.remainingCashflow).toBe(4_000_000);
+    expect(summary.isOverBudget).toBe(false);
+
+    // Percentages against 15M income: 6M = 40%, 5M = 33.3%
+    expect(summary.outcomesWithPercent[0]!.percentOfIncome).toBe(40);
+    expect(summary.outcomesWithPercent[1]!.percentOfIncome).toBe(33.3);
+    expect(summary.expensePercentOfIncome).toBe(40);
+    expect(summary.goalPercentOfIncome).toBe(33.3);
+
+    // Only g1 is budgeted in Outcome -> g2 must NOT appear in estimatedGoals
+    expect(summary.estimatedGoals).toHaveLength(1);
+    expect(summary.unbudgetedGoalCount).toBe(1);
+    expect(summary.estimatedGoals[0]!.goal.id).toBe('g1');
+    expect(summary.estimatedGoals[0]!.monthsNeeded).toBe(4); // (30M - 10M) / 5M = 4 months
+    expect(summary.estimatedGoals[0]!.completedDateIso).toBe('2026-05-01');
+  });
+
+  it('aggregates multiple outcome rows targeting the same goal and detects over-budget', () => {
+    const outcomes: LocalOutcome[] = [
+      { id: 'o1', title: 'Sewa & Makan', type: 'expense', amount: 9_000_000 },
+      { id: 'o2', title: 'Dana Nikah (Utama)', type: 'goal', goalId: 'g2', amount: 5_000_000 },
+      { id: 'o3', title: 'Dana Nikah (Side)', type: 'goal', goalId: 'g2', amount: 2_500_000 },
+    ];
+
+    const summary = computeLocalPlanSummary({
+      goals,
+      incomes,
+      outcomes,
+      todayIso: '2026-01-01',
+    });
+
+    expect(summary.totalOutcome).toBe(16_500_000);
+    expect(summary.remainingCashflow).toBe(-1_500_000);
+    expect(summary.isOverBudget).toBe(true);
+    expect(summary.estimatedGoals).toHaveLength(1);
+    expect(summary.estimatedGoals[0]!.monthlyBudget).toBe(7_500_000);
+    expect(summary.estimatedGoals[0]!.percentOfIncome).toBe(50);
+    expect(summary.estimatedGoals[0]!.totalYieldEarned).toBeGreaterThan(0);
+    expect(summary.estimatedGoals[0]!.monthsNeeded).toBeLessThanOrEqual(14);
+  });
+
+  it('omits all goals from estimatedGoals when none are budgeted in outcomes', () => {
+    const outcomes: LocalOutcome[] = [
+      { id: 'o1', title: 'Living Expenses', type: 'expense', amount: 5_000_000 },
+    ];
+
+    const summary = computeLocalPlanSummary({
+      goals,
+      incomes,
+      outcomes,
+      todayIso: '2026-01-01',
+    });
+
+    expect(summary.estimatedGoals).toHaveLength(0);
+    expect(summary.unbudgetedGoalCount).toBe(2);
+  });
+});

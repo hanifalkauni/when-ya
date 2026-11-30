@@ -66,18 +66,21 @@ function getInitialSampleData(): Pick<LocalPlanState, 'goals' | 'incomes' | 'out
         id: 'local-out-1',
         title: 'Kebutuhan Hidup & Kos',
         type: 'expense',
+        frequency: 'monthly',
         amount: 5_000_000,
       },
       {
         id: 'local-out-2',
-        title: 'Tagihan, Makan & Transport',
+        title: 'Tagihan CC / PayLater Bulan Ini',
         type: 'expense',
+        frequency: 'one_time',
         amount: 2_000_000,
       },
       {
         id: 'local-out-3',
         title: 'Dana Darurat (6 Bulan)',
         type: 'goal',
+        frequency: 'monthly',
         goalId: g1,
         amount: 3_500_000,
       },
@@ -135,7 +138,14 @@ export const useLocalPlanStore = create<LocalPlanState>()(
 
       addOutcome: (outcome) =>
         set((state) => ({
-          outcomes: [...state.outcomes, { ...outcome, id: makeId('out') }],
+          outcomes: [
+            ...state.outcomes,
+            {
+              ...outcome,
+              frequency: outcome.frequency ?? 'monthly',
+              id: makeId('out'),
+            },
+          ],
         })),
 
       updateOutcome: (id, patch) =>
@@ -155,15 +165,28 @@ export const useLocalPlanStore = create<LocalPlanState>()(
 
         set((state) => {
           const matching = state.outcomes.filter(
-            (o) => o.type === 'goal' && o.goalId === goalId
+            (o) =>
+              o.type === 'goal' &&
+              o.goalId === goalId &&
+              (o.frequency ?? 'monthly') === 'monthly'
           );
           if (matching.length > 0) {
             const firstId = matching[0]!.id;
             return {
               outcomes: state.outcomes
-                .filter((o) => !(o.type === 'goal' && o.goalId === goalId && o.id !== firstId))
+                .filter(
+                  (o) =>
+                    !(
+                      o.type === 'goal' &&
+                      o.goalId === goalId &&
+                      (o.frequency ?? 'monthly') === 'monthly' &&
+                      o.id !== firstId
+                    )
+                )
                 .map((o) =>
-                  o.id === firstId ? { ...o, title: goal.title, amount: safeAmount } : o
+                  o.id === firstId
+                    ? { ...o, title: goal.title, frequency: 'monthly', amount: safeAmount }
+                    : o
                 ),
             };
           }
@@ -174,6 +197,7 @@ export const useLocalPlanStore = create<LocalPlanState>()(
                 id: makeId('out'),
                 title: goal.title,
                 type: 'goal',
+                frequency: 'monthly',
                 goalId,
                 amount: safeAmount,
               },

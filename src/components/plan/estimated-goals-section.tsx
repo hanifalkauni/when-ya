@@ -57,7 +57,10 @@ export function EstimatedGoalsSection({ summary }: { summary: LocalPlanSummary }
                     <p className="mt-0.5 text-xs text-slate-500 tabular-nums">
                       Alokasi Outcome:{' '}
                       <strong className="text-[#0F766E]">
-                        {formatIDR(est.monthlyBudget)}/bln ({est.percentOfIncome}%)
+                        {est.monthlyBudget > 0 && `${formatIDR(est.monthlyBudget)}/bln`}
+                        {est.monthlyBudget > 0 && est.oneTimeBudget > 0 && ' + '}
+                        {est.oneTimeBudget > 0 && `${formatIDR(est.oneTimeBudget)} one-time`}
+                        {' '}({est.percentOfIncome}%)
                       </strong>
                     </p>
                   </div>
@@ -68,7 +71,9 @@ export function EstimatedGoalsSection({ summary }: { summary: LocalPlanSummary }
                       ? 'Sudah Tercapai'
                       : est.completedDateIso
                         ? formatDisplayDate(est.completedDateIso)
-                        : '> 50 tahun'}
+                        : est.monthlyBudget === 0
+                          ? 'Top-up 1x'
+                          : '> 50 tahun'}
                   </Badge>
                 </div>
 
@@ -80,7 +85,9 @@ export function EstimatedGoalsSection({ summary }: { summary: LocalPlanSummary }
                         ? 'Selesai'
                         : est.monthsNeeded !== null
                           ? `${est.monthsNeeded} bulan (${est.countdownLabel})`
-                          : '> 50 tahun'}
+                          : est.monthlyBudget === 0
+                            ? 'Top-up 1x — tambah budget bulanan'
+                            : '> 50 tahun'}
                     </p>
                   </div>
                   <div>

@@ -99,4 +99,56 @@ describe('Local Budget Planner Engine', () => {
     expect(summary.estimatedGoals).toHaveLength(0);
     expect(summary.unbudgetedGoalCount).toBe(2);
   });
+
+  it('tracks one_time outcomes (CC/PayLater) separately from recurringRemainingCashflow', () => {
+    const outcomes: LocalOutcome[] = [
+      { id: 'o1', title: 'Kebutuhan Hidup', type: 'expense', amount: 5_000_000 }, // defaults to 'monthly'
+      { id: 'o2', title: 'Tagihan CC', type: 'expense', frequency: 'one_time', amount: 2_500_000 },
+      { id: 'o3', title: 'Dana Darurat', type: 'goal', frequency: 'monthly', goalId: 'g1', amount: 4_000_000 },
+    ];
+
+    const summary = computeLocalPlanSummary({
+      goals,
+      incomes,
+      outcomes,
+      todayIso: '2026-01-01',
+    });
+
+    expect(summary.outcomesWithPercent[0]!.frequency).toBe('monthly');
+    expect(summary.totalMonthlyOutcome).toBe(9_000_000);
+    expect(summary.totalOneTimeOutcome).toBe(2_500_000);
+    expect(summary.totalOutcome).toBe(11_500_000);
+    expect(summary.remainingCashflow).toBe(3_500_000);
+    expect(summary.recurringRemainingCashflow).toBe(6_000_000);
+    expect(summary.oneTimeExpensePercentOfIncome).toBe(16.7);
+  });
+
+  it('supports one_time goal top-up combined with monthly budget and standalone one_time top-up', () => {
+    const combinedOutcomes: LocalOutcome[] = [
+      { id: 'o1', title: 'Dana Darurat Rutin', type: 'goal', frequency: 'monthly', goalId: 'g1', amount: 5_000_000 },
+      { id: 'o2', title: 'Bonus Dana Darurat', type: 'goal', frequency: 'one_time', goalId: 'g1', amount: 10_000_000 },
+      { id: 'o3', title: 'Top-up Nikah 1x', type: 'goal', frequency: 'one_time', goalId: 'g2', amount: 5_000_000 },
+    ];
+
+    const summary = computeLocalPlanSummary({
+      goals,
+      incomes,
+      outcomes: combinedOutcomes,
+      todayIso: '2026-01-01',
+    });
+
+    expect(summary.estimatedGoals).toHaveLength(2);
+    const est1 = summary.estimatedGoals.find((e) => e.goal.id === 'g1')!;
+    const est2 = summary.estimatedGoals.find((e) => e.goal.id === 'g2')!;
+
+    // g1 needed 20M: 10M one-time + 5M/mo = finishes in 2 months instead of 4!
+    expect(est1.monthlyBudget).toBe(5_000_000);
+    expect(est1.oneTimeBudget).toBe(10_000_000);
+    expect(est1.monthsNeeded).toBe(2);
+
+    // g2 only has a one-time top-up (no monthly budget)
+    expect(est2.monthlyBudget).toBe(0);
+    expect(est2.oneTimeBudget).toBe(5_000_000);
+    expect(est2.unreachableHorizon).toBe(true);
+  });
 });

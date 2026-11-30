@@ -116,6 +116,11 @@ export function LocalPlanWorkspace() {
                   <p className="font-heading text-lg font-bold text-slate-900 tabular-nums mt-0.5">
                     {formatIDR(summary.totalOutcome)}
                   </p>
+                  {summary.totalOneTimeOutcome > 0 && (
+                    <p className="text-[11px] text-[#B45309] tabular-nums mt-0.5">
+                      One-time: {formatIDR(summary.totalOneTimeOutcome)}
+                    </p>
+                  )}
                 </CardContent>
               </Card>
               <Card>
@@ -138,6 +143,11 @@ export function LocalPlanWorkspace() {
                   >
                     {formatIDR(summary.remainingCashflow)}
                   </p>
+                  {summary.totalOneTimeOutcome > 0 && (
+                    <p className="text-[11px] text-slate-500 tabular-nums mt-0.5">
+                      Rutin bulan depan: {formatIDR(summary.recurringRemainingCashflow)}
+                    </p>
+                  )}
                 </CardContent>
               </Card>
             </div>

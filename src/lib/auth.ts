@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { betterAuth } from 'better-auth';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { getDb, isDatabaseConfigured } from '@/db';
@@ -7,10 +8,14 @@ function createAuthInstance() {
   const db = getDb();
   const googleClientId = process.env.GOOGLE_CLIENT_ID?.trim();
   const googleClientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim();
+  const vercelUrl = process.env.VERCEL_URL?.trim();
 
   return betterAuth({
     secret: process.env.BETTER_AUTH_SECRET ?? 'when-ya-dev-secret-change-in-production',
-    baseURL: process.env.BETTER_AUTH_URL ?? 'http://localhost:3000',
+    baseURL:
+      process.env.BETTER_AUTH_URL ??
+      (vercelUrl ? `https://${vercelUrl}` : 'http://localhost:3000'),
+    trustedOrigins: vercelUrl ? [`https://${vercelUrl}`] : undefined,
     database: drizzleAdapter(db, {
       provider: 'pg',
       schema: {
@@ -32,7 +37,7 @@ function createAuthInstance() {
     },
     advanced: {
       database: {
-        generateId: 'uuid',
+        generateId: () => crypto.randomUUID(),
       },
     },
     socialProviders:

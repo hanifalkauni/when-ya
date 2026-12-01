@@ -1,4 +1,4 @@
-import { formatCountdown } from './date-utils';
+import { diffDaysUtc, formatCountdown } from './date-utils';
 import { simulateRoadmap } from './engine';
 import type { GoalCategory, SimGoalInput } from './types';
 
@@ -218,5 +218,212 @@ export function computeLocalPlanSummary(params: {
     unbudgetedGoalCount,
     goalBudgetMap,
     goalOneTimeMap,
+  };
+}
+
+export interface LocalScenarioPlan {
+  id: string;
+  name: string;
+  incomes: LocalIncome[];
+  outcomes: LocalOutcome[];
+}
+
+export interface EvaluatedScenarioPlan {
+  plan: LocalScenarioPlan;
+  summary: LocalPlanSummary;
+}
+
+export interface GoalComparisonCell {
+  planId: string;
+  planName: string;
+  isBudgeted: boolean;
+  monthlyBudget: number;
+  oneTimeBudget: number;
+  percentOfIncome: number;
+  completedDateIso: string | null;
+  monthsNeeded: number | null;
+  countdownLabel: string;
+  alreadyCompleted: boolean;
+  unreachableHorizon: boolean;
+  isFastest: boolean;
+  daysFasterThanSlowest: number | null;
+  isOverBudget: boolean;
+}
+
+export interface GoalComparisonRow {
+  goal: LocalGoal;
+  fastestPlanId: string | null;
+  cells: GoalComparisonCell[];
+}
+
+export interface MultiPlanComparison {
+  evaluatedPlans: EvaluatedScenarioPlan[];
+  goalRows: GoalComparisonRow[];
+  bestOverallPlanId: string | null;
+}
+
+/**
+ * Evaluates multiple income/outcome scenario plans against the same set of
+ * financial goals and compares goal completion timelines side-by-side.
+ */
+export function compareLocalPlans(params: {
+  goals: LocalGoal[];
+  plans: LocalScenarioPlan[];
+  todayIso: string;
+}): MultiPlanComparison {
+  const { goals, plans, todayIso } = params;
+
+  const evaluatedPlans: EvaluatedScenarioPlan[] = plans.map((plan) => ({
+    plan,
+    summary: computeLocalPlanSummary({
+      goals,
+      incomes: plan.incomes,
+      outcomes: plan.outcomes,
+      todayIso,
+    }),
+  }));
+
+  const fastestWinsByPlan = new Map<string, number>();
+  const achievableCountByPlan = new Map<string, number>();
+  for (const ep of evaluatedPlans) {
+    fastestWinsByPlan.set(ep.plan.id, 0);
+    achievableCountByPlan.set(ep.plan.id, 0);
+  }
+
+  const goalRows: GoalComparisonRow[] = goals.map((goal) => {
+    const rawCells = evaluatedPlans.map((ep) => {
+      const est = ep.summary.estimatedGoals.find((g) => g.goal.id === goal.id);
+      if (!est) {
+        return {
+          planId: ep.plan.id,
+          planName: ep.plan.name,
+          isBudgeted: false,
+          monthlyBudget: 0,
+          oneTimeBudget: 0,
+          percentOfIncome: 0,
+          completedDateIso: null,
+          monthsNeeded: null,
+          countdownLabel: 'Tidak di-budget',
+          alreadyCompleted: false,
+          unreachableHorizon: false,
+          isOverBudget: ep.summary.isOverBudget,
+          durationDays: null as number | null,
+        };
+      }
+
+      const isFiniteAchievable =
+        est.alreadyCompleted || (!est.unreachableHorizon && est.completedDateIso !== null);
+      const durationDays = isFiniteAchievable
+        ? est.alreadyCompleted
+          ? 0
+          : Math.max(0, diffDaysUtc(est.completedDateIso!, todayIso))
+        : null;
+
+      if (isFiniteAchievable) {
+        achievableCountByPlan.set(
+          ep.plan.id,
+          (achievableCountByPlan.get(ep.plan.id) ?? 0) + 1
+        );
+      }
+
+      return {
+        planId: ep.plan.id,
+        planName: ep.plan.name,
+        isBudgeted: true,
+        monthlyBudget: est.monthlyBudget,
+        oneTimeBudget: est.oneTimeBudget,
+        percentOfIncome: est.percentOfIncome,
+        completedDateIso: est.completedDateIso,
+        monthsNeeded: est.monthsNeeded,
+        countdownLabel: est.countdownLabel,
+        alreadyCompleted: est.alreadyCompleted,
+        unreachableHorizon: est.unreachableHorizon,
+        isOverBudget: ep.summary.isOverBudget,
+        durationDays,
+      };
+    });
+
+    const finiteCandidates = rawCells.filter(
+      (cell): cell is typeof cell & { durationDays: number } => cell.durationDays !== null
+    );
+
+    let minDays: number | null = null;
+    let maxDays: number | null = null;
+    let fastestPlanId: string | null = null;
+
+    if (finiteCandidates.length > 0) {
+      minDays = Math.min(...finiteCandidates.map((c) => c.durationDays));
+      maxDays = Math.max(...finiteCandidates.map((c) => c.durationDays));
+
+      const sortedFastest = [...finiteCandidates].sort((a, b) => {
+        if (a.durationDays !== b.durationDays) return a.durationDays - b.durationDays;
+        if (a.isOverBudget !== b.isOverBudget) return a.isOverBudget ? 1 : -1;
+        return 0;
+      });
+      fastestPlanId = sortedFastest[0]!.planId;
+
+      for (const candidate of finiteCandidates) {
+        if (candidate.durationDays === minDays) {
+          fastestWinsByPlan.set(
+            candidate.planId,
+            (fastestWinsByPlan.get(candidate.planId) ?? 0) + 1
+          );
+        }
+      }
+    }
+
+    const cells: GoalComparisonCell[] = rawCells.map(({ durationDays, ...rest }) => {
+      const isFastest = minDays !== null && durationDays !== null && durationDays === minDays;
+      const daysFasterThanSlowest =
+        durationDays !== null && maxDays !== null && maxDays > durationDays
+          ? maxDays - durationDays
+          : null;
+
+      return {
+        ...rest,
+        isFastest,
+        daysFasterThanSlowest,
+      };
+    });
+
+    return {
+      goal,
+      fastestPlanId,
+      cells,
+    };
+  });
+
+  let bestOverallPlanId: string | null = null;
+  if (evaluatedPlans.length > 0) {
+    const activePlans = evaluatedPlans.filter(
+      (ep) => ep.plan.incomes.length > 0 || ep.plan.outcomes.length > 0
+    );
+    const pool = activePlans.length > 0 ? activePlans : evaluatedPlans;
+    const healthyPool = pool.filter((ep) => !ep.summary.isOverBudget);
+    const rankedPool = healthyPool.length > 0 ? healthyPool : pool;
+
+    const sortedPlans = [...rankedPool].sort((a, b) => {
+      const aAchieve = achievableCountByPlan.get(a.plan.id) ?? 0;
+      const bAchieve = achievableCountByPlan.get(b.plan.id) ?? 0;
+      if (aAchieve !== bAchieve) return bAchieve - aAchieve;
+
+      const aWins = fastestWinsByPlan.get(a.plan.id) ?? 0;
+      const bWins = fastestWinsByPlan.get(b.plan.id) ?? 0;
+      if (aWins !== bWins) return bWins - aWins;
+
+      if (a.summary.recurringRemainingCashflow !== b.summary.recurringRemainingCashflow) {
+        return b.summary.recurringRemainingCashflow - a.summary.recurringRemainingCashflow;
+      }
+
+      return b.summary.remainingCashflow - a.summary.remainingCashflow;
+    });
+
+    bestOverallPlanId = sortedPlans[0]?.plan.id ?? null;
+  }
+
+  return {
+    evaluatedPlans,
+    goalRows,
+    bestOverallPlanId,
   };
 }

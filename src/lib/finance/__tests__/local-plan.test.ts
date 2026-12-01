@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { computeLocalPlanSummary, type LocalGoal, type LocalIncome, type LocalOutcome } from '../index';
+import {
+  compareLocalPlans,
+  computeLocalPlanSummary,
+  type LocalGoal,
+  type LocalIncome,
+  type LocalOutcome,
+  type LocalScenarioPlan,
+} from '../index';
 
 describe('Local Budget Planner Engine', () => {
   const goals: LocalGoal[] = [
@@ -150,5 +157,95 @@ describe('Local Budget Planner Engine', () => {
     expect(est2.monthlyBudget).toBe(0);
     expect(est2.oneTimeBudget).toBe(5_000_000);
     expect(est2.unreachableHorizon).toBe(true);
+  });
+
+  it('compares multiple plans side-by-side and identifies fastestPlanId and daysFasterThanSlowest', () => {
+    const plans: LocalScenarioPlan[] = [
+      {
+        id: 'plan-slow',
+        name: 'Plan A (Santai)',
+        incomes: [{ id: 'i1', source: 'Gaji', amount: 12_000_000 }],
+        outcomes: [
+          { id: 'o1', title: 'Kost', type: 'expense', frequency: 'monthly', amount: 5_000_000 },
+          { id: 'o2', title: 'Dana Darurat', type: 'goal', frequency: 'monthly', goalId: 'g1', amount: 2_000_000 },
+        ],
+      },
+      {
+        id: 'plan-fast',
+        name: 'Plan B (Agresif)',
+        incomes: [
+          { id: 'i2', source: 'Gaji', amount: 12_000_000 },
+          { id: 'i3', source: 'Freelance', amount: 6_000_000 },
+        ],
+        outcomes: [
+          { id: 'o3', title: 'Kost', type: 'expense', frequency: 'monthly', amount: 5_000_000 },
+          { id: 'o4', title: 'Dana Darurat', type: 'goal', frequency: 'monthly', goalId: 'g1', amount: 5_000_000 },
+          { id: 'o5', title: 'Dana Nikah', type: 'goal', frequency: 'monthly', goalId: 'g2', amount: 3_000_000 },
+        ],
+      },
+    ];
+
+    const result = compareLocalPlans({
+      goals,
+      plans,
+      todayIso: '2026-01-01',
+    });
+
+    expect(result.evaluatedPlans).toHaveLength(2);
+    expect(result.bestOverallPlanId).toBe('plan-fast');
+
+    const rowG1 = result.goalRows.find((r) => r.goal.id === 'g1')!;
+    expect(rowG1.fastestPlanId).toBe('plan-fast');
+    const slowCellG1 = rowG1.cells.find((c) => c.planId === 'plan-slow')!;
+    const fastCellG1 = rowG1.cells.find((c) => c.planId === 'plan-fast')!;
+
+    expect(slowCellG1.monthsNeeded).toBe(10); // 20M / 2M
+    expect(fastCellG1.monthsNeeded).toBe(4); // 20M / 5M
+    expect(fastCellG1.isFastest).toBe(true);
+    expect(slowCellG1.isFastest).toBe(false);
+    expect(fastCellG1.daysFasterThanSlowest).toBeGreaterThan(150);
+    expect(slowCellG1.daysFasterThanSlowest).toBeNull();
+
+    // g2 is only budgeted in plan-fast, unbudgeted in plan-slow
+    const rowG2 = result.goalRows.find((r) => r.goal.id === 'g2')!;
+    expect(rowG2.fastestPlanId).toBe('plan-fast');
+    const slowCellG2 = rowG2.cells.find((c) => c.planId === 'plan-slow')!;
+    const fastCellG2 = rowG2.cells.find((c) => c.planId === 'plan-fast')!;
+    expect(slowCellG2.isBudgeted).toBe(false);
+    expect(slowCellG2.countdownLabel).toBe('Tidak di-budget');
+    expect(fastCellG2.isBudgeted).toBe(true);
+    expect(fastCellG2.daysFasterThanSlowest).toBeNull();
+  });
+
+  it('prefers non-over-budget plan as bestOverallPlanId even if an over-budget plan finishes a goal faster', () => {
+    const plans: LocalScenarioPlan[] = [
+      {
+        id: 'plan-healthy',
+        name: 'Plan Sehat',
+        incomes: [{ id: 'i1', source: 'Gaji', amount: 10_000_000 }],
+        outcomes: [
+          { id: 'o1', title: 'Hidup', type: 'expense', frequency: 'monthly', amount: 5_000_000 },
+          { id: 'o2', title: 'Dana Darurat', type: 'goal', frequency: 'monthly', goalId: 'g1', amount: 4_000_000 },
+        ],
+      },
+      {
+        id: 'plan-overbudget',
+        name: 'Plan Defisit',
+        incomes: [{ id: 'i2', source: 'Gaji', amount: 10_000_000 }],
+        outcomes: [
+          { id: 'o3', title: 'Hidup', type: 'expense', frequency: 'monthly', amount: 5_000_000 },
+          { id: 'o4', title: 'Dana Darurat', type: 'goal', frequency: 'monthly', goalId: 'g1', amount: 8_000_000 },
+        ],
+      },
+    ];
+
+    const result = compareLocalPlans({
+      goals: [goals[0]!],
+      plans,
+      todayIso: '2026-01-01',
+    });
+
+    expect(result.goalRows[0]!.fastestPlanId).toBe('plan-overbudget');
+    expect(result.bestOverallPlanId).toBe('plan-healthy');
   });
 });

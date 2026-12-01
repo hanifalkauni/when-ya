@@ -19,12 +19,26 @@ import {
   formatIsoDate,
   monthsBetweenUtc,
   toUtcMidnight,
-  type LocalPlanSummary,
+  type EvaluatedScenarioPlan,
 } from '@/lib/finance';
 import { useLocalPlanStore } from '@/stores/local-plan-store';
 
-export function LocalReverseCalculator({ summary }: { summary: LocalPlanSummary }) {
+export function LocalReverseCalculator({
+  evaluatedPlans,
+}: {
+  evaluatedPlans: EvaluatedScenarioPlan[];
+}) {
   const { goals, upsertGoalOutcome } = useLocalPlanStore();
+
+  const [targetPlanId, setTargetPlanId] = useState(
+    evaluatedPlans[0]?.plan.id ?? ''
+  );
+  const activePlan =
+    evaluatedPlans.find((ep) => ep.plan.id === targetPlanId) ??
+    evaluatedPlans[0] ??
+    null;
+  const totalIncome = activePlan?.summary.totalIncome ?? 0;
+  const goalBudgetMap = activePlan?.summary.goalBudgetMap;
 
   const [selectedGoalId, setSelectedGoalId] = useState(goals[0]?.id ?? 'custom');
   const [targetAmount, setTargetAmount] = useState(
@@ -77,12 +91,12 @@ export function LocalReverseCalculator({ summary }: { summary: LocalPlanSummary 
       });
 
       const pctOfIncome =
-        summary.totalIncome > 0
-          ? Math.round((result.requiredMonthly / summary.totalIncome) * 1000) / 10
+        totalIncome > 0
+          ? Math.round((result.requiredMonthly / totalIncome) * 1000) / 10
           : null;
 
       const currentGoalBudget =
-        selectedGoalId !== 'custom' ? (summary.goalBudgetMap[selectedGoalId] ?? 0) : 0;
+        selectedGoalId !== 'custom' ? (goalBudgetMap?.[selectedGoalId] ?? 0) : 0;
 
       const deltaVsCurrentOutcome = result.requiredMonthly - currentGoalBudget;
 
@@ -105,14 +119,18 @@ export function LocalReverseCalculator({ summary }: { summary: LocalPlanSummary 
     currentBalance,
     yieldPct,
     hardDeadline,
-    summary.totalIncome,
-    summary.goalBudgetMap,
+    totalIncome,
+    goalBudgetMap,
     selectedGoalId,
   ]);
 
   const handleApplyToOutcome = () => {
-    if (!calculation.ok || selectedGoalId === 'custom') return;
-    upsertGoalOutcome(selectedGoalId, calculation.result.requiredMonthly);
+    if (!calculation.ok || selectedGoalId === 'custom' || !activePlan) return;
+    upsertGoalOutcome(
+      activePlan.plan.id,
+      selectedGoalId,
+      calculation.result.requiredMonthly
+    );
     setAppliedFeedback(true);
     setTimeout(() => setAppliedFeedback(false), 2000);
   };
@@ -266,19 +284,37 @@ export function LocalReverseCalculator({ summary }: { summary: LocalPlanSummary 
                 )}
               </div>
 
-              {selectedGoalId !== 'custom' && calculation.result.requiredMonthly > 0 && (
-                <Button size="sm" onClick={handleApplyToOutcome}>
-                  {appliedFeedback ? (
-                    <>
-                      <CheckCircle2 className="h-3.5 w-3.5" /> Diterapkan ke Outcome
-                    </>
-                  ) : (
-                    <>
-                      Terapkan ke Outcome <ArrowRight className="h-3.5 w-3.5" />
-                    </>
-                  )}
-                </Button>
-              )}
+              {selectedGoalId !== 'custom' &&
+                calculation.result.requiredMonthly > 0 &&
+                activePlan && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {evaluatedPlans.length > 1 && (
+                      <select
+                        value={activePlan.plan.id}
+                        onChange={(e) => setTargetPlanId(e.target.value)}
+                        aria-label="Pilih plan tujuan untuk reserve calculator"
+                        className="h-8 rounded-md border border-slate-200 bg-white px-2.5 text-xs text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F766E]"
+                      >
+                        {evaluatedPlans.map((ep) => (
+                          <option key={ep.plan.id} value={ep.plan.id}>
+                            Ke: {ep.plan.name}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                    <Button size="sm" onClick={handleApplyToOutcome}>
+                      {appliedFeedback ? (
+                        <>
+                          <CheckCircle2 className="h-3.5 w-3.5" /> Diterapkan ke {activePlan.plan.name}
+                        </>
+                      ) : (
+                        <>
+                          Terapkan ke {activePlan.plan.name} <ArrowRight className="h-3.5 w-3.5" />
+                        </>
+                      )}
+                    </Button>
+                  </div>
+                )}
             </div>
           </div>
         )}

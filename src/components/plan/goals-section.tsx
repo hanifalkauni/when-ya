@@ -26,13 +26,19 @@ const CATEGORIES: GoalCategory[] = [
 ];
 
 export function GoalsSection({
-  goalBudgetMap,
+  plans,
+  budgetedPlanCounts,
   onQuickBudgetGoal,
 }: {
-  goalBudgetMap: Record<string, number>;
-  onQuickBudgetGoal: (goalId: string) => void;
+  plans: { id: string; name: string }[];
+  budgetedPlanCounts: Record<string, number>;
+  onQuickBudgetGoal: (planId: string, goalId: string) => void;
 }) {
   const { goals, addGoal, updateGoal, removeGoal } = useLocalPlanStore();
+  const [quickPlanId, setQuickPlanId] = useState<string>(plans[0]?.id ?? '');
+  const resolvedQuickPlanId = plans.some((p) => p.id === quickPlanId)
+    ? quickPlanId
+    : (plans[0]?.id ?? '');
 
   const [showAddForm, setShowAddForm] = useState(false);
   const [title, setTitle] = useState('');
@@ -199,8 +205,8 @@ export function GoalsSection({
         ) : (
           <div className="grid gap-3 md:grid-cols-2">
             {goals.map((goal) => {
-              const monthlyBudget = goalBudgetMap[goal.id] ?? 0;
-              const isBudgeted = monthlyBudget > 0;
+              const budgetedCount = budgetedPlanCounts[goal.id] ?? 0;
+              const isBudgeted = budgetedCount > 0;
               const pct =
                 goal.targetAmount > 0
                   ? Math.min(100, Math.round((goal.currentBalance / goal.targetAmount) * 1000) / 10)
@@ -307,20 +313,39 @@ export function GoalsSection({
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
                     {isBudgeted ? (
                       <Badge variant="emerald" className="tabular-nums">
-                        Di Outcome: {formatIDR(monthlyBudget)}/bln
+                        Di-budget di {budgetedCount}/{plans.length} plan
                       </Badge>
                     ) : (
-                      <Badge variant="amber">Belum masuk Outcome</Badge>
+                      <Badge variant="amber">Belum masuk Plan mana pun</Badge>
                     )}
 
-                    {!isBudgeted && (
-                      <button
-                        type="button"
-                        onClick={() => onQuickBudgetGoal(goal.id)}
-                        className="inline-flex items-center gap-1 text-xs font-semibold text-[#0F766E] hover:underline cursor-pointer"
-                      >
-                        Masukkan ke Outcome <ArrowRightCircle className="h-3.5 w-3.5" />
-                      </button>
+                    {plans.length > 0 && (
+                      <div className="flex items-center gap-1.5">
+                        {plans.length > 1 && (
+                          <select
+                            value={resolvedQuickPlanId}
+                            onChange={(e) => setQuickPlanId(e.target.value)}
+                            aria-label={`Pilih plan tujuan untuk ${goal.title}`}
+                            className="h-7 max-w-[140px] rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F766E]"
+                          >
+                            {plans.map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {p.name}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            resolvedQuickPlanId &&
+                            onQuickBudgetGoal(resolvedQuickPlanId, goal.id)
+                          }
+                          className="inline-flex items-center gap-1 text-xs font-semibold text-[#0F766E] hover:underline cursor-pointer"
+                        >
+                          Masukkan ke Outcome <ArrowRightCircle className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     )}
                   </div>
                 </div>

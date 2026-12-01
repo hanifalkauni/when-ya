@@ -2,221 +2,505 @@
 
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
-import type { LocalGoal, LocalIncome, LocalOutcome } from '@/lib/finance';
+import type {
+  LocalGoal,
+  LocalIncome,
+  LocalOutcome,
+  LocalScenarioPlan,
+} from '@/lib/finance/local-plan';
 
-export interface LocalPlanState {
+export const LOCAL_PLAN_STORAGE_KEY = 'when-ya:local-plan:v1';
+
+interface LocalPlanPersistedData {
   goals: LocalGoal[];
-  incomes: LocalIncome[];
-  outcomes: LocalOutcome[];
+  plans: LocalScenarioPlan[];
+}
+
+export interface LocalPlanState extends LocalPlanPersistedData {
   hasHydrated: boolean;
 
-  setHasHydrated: (hydrated: boolean) => void;
-  addGoal: (goal: Omit<LocalGoal, 'id'>) => string;
+  addGoal: (input: Omit<LocalGoal, 'id'>) => string;
   updateGoal: (id: string, patch: Partial<Omit<LocalGoal, 'id'>>) => void;
   removeGoal: (id: string) => void;
 
-  addIncome: (income: Omit<LocalIncome, 'id'>) => void;
-  updateIncome: (id: string, patch: Partial<Omit<LocalIncome, 'id'>>) => void;
-  removeIncome: (id: string) => void;
+  addPlan: (name?: string) => string;
+  duplicatePlan: (planId: string) => string | null;
+  renamePlan: (planId: string, name: string) => void;
+  removePlan: (planId: string) => void;
 
-  addOutcome: (outcome: Omit<LocalOutcome, 'id'>) => void;
-  updateOutcome: (id: string, patch: Partial<Omit<LocalOutcome, 'id'>>) => void;
-  removeOutcome: (id: string) => void;
-  upsertGoalOutcome: (goalId: string, amount: number) => void;
+  addIncome: (planId: string, input: Omit<LocalIncome, 'id'>) => void;
+  updateIncome: (
+    planId: string,
+    incomeId: string,
+    patch: Partial<Omit<LocalIncome, 'id'>>
+  ) => void;
+  removeIncome: (planId: string, incomeId: string) => void;
+
+  addOutcome: (planId: string, input: Omit<LocalOutcome, 'id'>) => void;
+  updateOutcome: (
+    planId: string,
+    outcomeId: string,
+    patch: Partial<Omit<LocalOutcome, 'id'>>
+  ) => void;
+  removeOutcome: (planId: string, outcomeId: string) => void;
+  upsertGoalOutcome: (planId: string, goalId: string, monthlyAmount: number) => void;
 
   resetSample: () => void;
   clearAll: () => void;
+  setHasHydrated: (hydrated: boolean) => void;
 }
 
 function makeId(prefix: string): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return `${prefix}-${crypto.randomUUID().slice(0, 8)}`;
   }
-  return `${prefix}-${Math.random().toString(36).slice(2, 10)}`;
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 }
 
-function getInitialSampleData(): Pick<LocalPlanState, 'goals' | 'incomes' | 'outcomes'> {
-  const g1 = 'local-goal-emergency';
-  const g2 = 'local-goal-wedding';
+function getDefaultGoals(): LocalGoal[] {
+  return [
+    {
+      id: 'goal-emergency',
+      title: 'Dana Darurat 6 Bulan',
+      category: 'emergency',
+      targetAmount: 60_000_000,
+      currentBalance: 15_000_000,
+      expectedAnnualYieldBps: 450,
+    },
+    {
+      id: 'goal-house',
+      title: 'DP Rumah Pertama',
+      category: 'housing',
+      targetAmount: 150_000_000,
+      currentBalance: 25_000_000,
+      expectedAnnualYieldBps: 600,
+    },
+  ];
+}
+
+function getDefaultPlans(): LocalScenarioPlan[] {
+  return [
+    {
+      id: 'plan-normal',
+      name: 'Plan A — Normal / Santai',
+      incomes: [
+        {
+          id: 'inc-a-1',
+          source: 'Gaji Utama',
+          amount: 15_000_000,
+        },
+      ],
+      outcomes: [
+        {
+          id: 'out-a-1',
+          title: 'Biaya Hidup & Kost',
+          type: 'expense',
+          frequency: 'monthly',
+          amount: 6_500_000,
+        },
+        {
+          id: 'out-a-2',
+          title: 'Cicilan CC / Paylater Bulan Ini',
+          type: 'expense',
+          frequency: 'one_time',
+          amount: 1_500_000,
+        },
+        {
+          id: 'out-a-3',
+          title: 'Nabung Dana Darurat',
+          type: 'goal',
+          frequency: 'monthly',
+          goalId: 'goal-emergency',
+          amount: 2_000_000,
+        },
+        {
+          id: 'out-a-4',
+          title: 'Cicil DP Rumah',
+          type: 'goal',
+          frequency: 'monthly',
+          goalId: 'goal-house',
+          amount: 2_500_000,
+        },
+      ],
+    },
+    {
+      id: 'plan-agresif',
+      name: 'Plan B — Agresif + Side Hustle',
+      incomes: [
+        {
+          id: 'inc-b-1',
+          source: 'Gaji Utama',
+          amount: 15_000_000,
+        },
+        {
+          id: 'inc-b-2',
+          source: 'Freelance / Proyek Sampingan',
+          amount: 5_000_000,
+        },
+      ],
+      outcomes: [
+        {
+          id: 'out-b-1',
+          title: 'Biaya Hidup Hemat',
+          type: 'expense',
+          frequency: 'monthly',
+          amount: 5_500_000,
+        },
+        {
+          id: 'out-b-2',
+          title: 'Lunasi CC / Paylater Bulan Ini',
+          type: 'expense',
+          frequency: 'one_time',
+          amount: 1_500_000,
+        },
+        {
+          id: 'out-b-3',
+          title: 'Nabung Dana Darurat',
+          type: 'goal',
+          frequency: 'monthly',
+          goalId: 'goal-emergency',
+          amount: 4_000_000,
+        },
+        {
+          id: 'out-b-4',
+          title: 'Top-Up Awal Dana Darurat',
+          type: 'goal',
+          frequency: 'one_time',
+          goalId: 'goal-emergency',
+          amount: 2_000_000,
+        },
+        {
+          id: 'out-b-5',
+          title: 'Cicil DP Rumah',
+          type: 'goal',
+          frequency: 'monthly',
+          goalId: 'goal-house',
+          amount: 5_500_000,
+        },
+      ],
+    },
+  ];
+}
+
+function createDefaultPersistedData(): LocalPlanPersistedData {
   return {
-    goals: [
-      {
-        id: g1,
-        title: 'Dana Darurat (6 Bulan)',
-        category: 'emergency',
-        targetAmount: 30_000_000,
-        currentBalance: 12_000_000,
-        expectedAnnualYieldBps: 500,
-      },
-      {
-        id: g2,
-        title: 'Dana Nikah',
-        category: 'wedding',
-        targetAmount: 100_000_000,
-        currentBalance: 15_000_000,
-        expectedAnnualYieldBps: 525,
-      },
-    ],
-    incomes: [
-      { id: 'local-inc-1', source: 'Gaji Utama', amount: 12_000_000 },
-      { id: 'local-inc-2', source: 'Freelance / Side Project', amount: 3_000_000 },
-    ],
-    outcomes: [
-      {
-        id: 'local-out-1',
-        title: 'Kebutuhan Hidup & Kos',
-        type: 'expense',
-        frequency: 'monthly',
-        amount: 5_000_000,
-      },
-      {
-        id: 'local-out-2',
-        title: 'Tagihan CC / PayLater Bulan Ini',
-        type: 'expense',
-        frequency: 'one_time',
-        amount: 2_000_000,
-      },
-      {
-        id: 'local-out-3',
-        title: 'Dana Darurat (6 Bulan)',
-        type: 'goal',
-        frequency: 'monthly',
-        goalId: g1,
-        amount: 3_500_000,
-      },
-    ],
+    goals: getDefaultGoals(),
+    plans: getDefaultPlans(),
   };
+}
+
+function nextPlanLetter(existingCount: number): string {
+  const code = 65 + (existingCount % 26);
+  const suffix = existingCount >= 26 ? ` ${Math.floor(existingCount / 26) + 1}` : '';
+  return `Plan ${String.fromCharCode(code)}${suffix}`;
 }
 
 export const useLocalPlanStore = create<LocalPlanState>()(
   persist(
     (set, get) => ({
-      ...getInitialSampleData(),
+      ...createDefaultPersistedData(),
       hasHydrated: false,
 
-      setHasHydrated: (hasHydrated) => set({ hasHydrated }),
-
-      addGoal: (goal) => {
+      addGoal: (input) => {
         const id = makeId('goal');
         set((state) => ({
-          goals: [...state.goals, { ...goal, id }],
+          goals: [...state.goals, { ...input, id }],
         }));
         return id;
       },
 
-      updateGoal: (id, patch) =>
+      updateGoal: (id, patch) => {
         set((state) => ({
           goals: state.goals.map((g) => (g.id === id ? { ...g, ...patch } : g)),
-          outcomes:
-            patch.title !== undefined
-              ? state.outcomes.map((o) =>
-                  o.type === 'goal' && o.goalId === id ? { ...o, title: patch.title! } : o
-                )
-              : state.outcomes,
-        })),
+        }));
+      },
 
-      removeGoal: (id) =>
+      removeGoal: (id) => {
         set((state) => ({
           goals: state.goals.filter((g) => g.id !== id),
-          outcomes: state.outcomes.filter((o) => !(o.type === 'goal' && o.goalId === id)),
-        })),
+          plans: state.plans.map((plan) => ({
+            ...plan,
+            outcomes: plan.outcomes.filter(
+              (o) => !(o.type === 'goal' && o.goalId === id)
+            ),
+          })),
+        }));
+      },
 
-      addIncome: (income) =>
+      addPlan: (name) => {
+        const id = makeId('plan');
+        const resolvedName =
+          name && name.trim().length > 0
+            ? name.trim()
+            : nextPlanLetter(get().plans.length);
         set((state) => ({
-          incomes: [...state.incomes, { ...income, id: makeId('inc') }],
-        })),
-
-      updateIncome: (id, patch) =>
-        set((state) => ({
-          incomes: state.incomes.map((inc) => (inc.id === id ? { ...inc, ...patch } : inc)),
-        })),
-
-      removeIncome: (id) =>
-        set((state) => ({
-          incomes: state.incomes.filter((inc) => inc.id !== id),
-        })),
-
-      addOutcome: (outcome) =>
-        set((state) => ({
-          outcomes: [
-            ...state.outcomes,
+          plans: [
+            ...state.plans,
             {
-              ...outcome,
-              frequency: outcome.frequency ?? 'monthly',
-              id: makeId('out'),
+              id,
+              name: resolvedName,
+              incomes: [],
+              outcomes: [],
             },
           ],
-        })),
+        }));
+        return id;
+      },
 
-      updateOutcome: (id, patch) =>
+      duplicatePlan: (planId) => {
+        const source = get().plans.find((p) => p.id === planId);
+        if (!source) return null;
+        const id = makeId('plan');
+        const cloned: LocalScenarioPlan = {
+          id,
+          name: `${source.name} (Salinan)`,
+          incomes: source.incomes.map((inc) => ({
+            ...inc,
+            id: makeId('inc'),
+          })),
+          outcomes: source.outcomes.map((out) => ({
+            ...out,
+            id: makeId('out'),
+          })),
+        };
         set((state) => ({
-          outcomes: state.outcomes.map((o) => (o.id === id ? { ...o, ...patch } : o)),
-        })),
+          plans: [...state.plans, cloned],
+        }));
+        return id;
+      },
 
-      removeOutcome: (id) =>
+      renamePlan: (planId, name) => {
+        const trimmed = name.trim();
+        if (!trimmed) return;
         set((state) => ({
-          outcomes: state.outcomes.filter((o) => o.id !== id),
-        })),
+          plans: state.plans.map((p) =>
+            p.id === planId ? { ...p, name: trimmed } : p
+          ),
+        }));
+      },
 
-      upsertGoalOutcome: (goalId, amount) => {
-        const goal = get().goals.find((g) => g.id === goalId);
-        if (!goal) return;
-        const safeAmount = Math.max(0, Math.round(amount));
-
+      removePlan: (planId) => {
         set((state) => {
-          const matching = state.outcomes.filter(
-            (o) =>
-              o.type === 'goal' &&
-              o.goalId === goalId &&
-              (o.frequency ?? 'monthly') === 'monthly'
-          );
-          if (matching.length > 0) {
-            const firstId = matching[0]!.id;
-            return {
-              outcomes: state.outcomes
-                .filter(
-                  (o) =>
-                    !(
-                      o.type === 'goal' &&
-                      o.goalId === goalId &&
-                      (o.frequency ?? 'monthly') === 'monthly' &&
-                      o.id !== firstId
-                    )
-                )
-                .map((o) =>
-                  o.id === firstId
-                    ? { ...o, title: goal.title, frequency: 'monthly', amount: safeAmount }
-                    : o
-                ),
-            };
-          }
+          if (state.plans.length <= 1) return state;
           return {
-            outcomes: [
-              ...state.outcomes,
-              {
-                id: makeId('out'),
-                title: goal.title,
-                type: 'goal',
-                frequency: 'monthly',
-                goalId,
-                amount: safeAmount,
-              },
-            ],
+            plans: state.plans.filter((p) => p.id !== planId),
           };
         });
       },
 
-      resetSample: () => set({ ...getInitialSampleData() }),
-      clearAll: () => set({ goals: [], incomes: [], outcomes: [] }),
+      addIncome: (planId, input) => {
+        const id = makeId('inc');
+        set((state) => ({
+          plans: state.plans.map((plan) =>
+            plan.id === planId
+              ? { ...plan, incomes: [...plan.incomes, { ...input, id }] }
+              : plan
+          ),
+        }));
+      },
+
+      updateIncome: (planId, incomeId, patch) => {
+        set((state) => ({
+          plans: state.plans.map((plan) =>
+            plan.id === planId
+              ? {
+                  ...plan,
+                  incomes: plan.incomes.map((inc) =>
+                    inc.id === incomeId ? { ...inc, ...patch } : inc
+                  ),
+                }
+              : plan
+          ),
+        }));
+      },
+
+      removeIncome: (planId, incomeId) => {
+        set((state) => ({
+          plans: state.plans.map((plan) =>
+            plan.id === planId
+              ? {
+                  ...plan,
+                  incomes: plan.incomes.filter((inc) => inc.id !== incomeId),
+                }
+              : plan
+          ),
+        }));
+      },
+
+      addOutcome: (planId, input) => {
+        const id = makeId('out');
+        const normalized: LocalOutcome = {
+          ...input,
+          frequency: input.frequency ?? 'monthly',
+          id,
+        };
+        set((state) => ({
+          plans: state.plans.map((plan) =>
+            plan.id === planId
+              ? { ...plan, outcomes: [...plan.outcomes, normalized] }
+              : plan
+          ),
+        }));
+      },
+
+      updateOutcome: (planId, outcomeId, patch) => {
+        set((state) => ({
+          plans: state.plans.map((plan) =>
+            plan.id === planId
+              ? {
+                  ...plan,
+                  outcomes: plan.outcomes.map((out) =>
+                    out.id === outcomeId ? { ...out, ...patch } : out
+                  ),
+                }
+              : plan
+          ),
+        }));
+      },
+
+      removeOutcome: (planId, outcomeId) => {
+        set((state) => ({
+          plans: state.plans.map((plan) =>
+            plan.id === planId
+              ? {
+                  ...plan,
+                  outcomes: plan.outcomes.filter((out) => out.id !== outcomeId),
+                }
+              : plan
+          ),
+        }));
+      },
+
+      upsertGoalOutcome: (planId, goalId, monthlyAmount) => {
+        const goal = get().goals.find((g) => g.id === goalId);
+        const goalTitle = goal?.title ?? 'Target Financial Goal';
+        const safeAmount = Math.max(0, Math.round(monthlyAmount));
+
+        set((state) => ({
+          plans: state.plans.map((plan) => {
+            if (plan.id !== planId) return plan;
+            const existingIndex = plan.outcomes.findIndex(
+              (o) =>
+                o.type === 'goal' &&
+                o.goalId === goalId &&
+                (o.frequency ?? 'monthly') === 'monthly'
+            );
+
+            if (existingIndex >= 0) {
+              return {
+                ...plan,
+                outcomes: plan.outcomes.map((o, idx) =>
+                  idx === existingIndex
+                    ? { ...o, amount: safeAmount, frequency: 'monthly' }
+                    : o
+                ),
+              };
+            }
+
+            return {
+              ...plan,
+              outcomes: [
+                ...plan.outcomes,
+                {
+                  id: makeId('out'),
+                  title: `Alokasi ${goalTitle}`,
+                  type: 'goal',
+                  frequency: 'monthly',
+                  goalId,
+                  amount: safeAmount,
+                },
+              ],
+            };
+          }),
+        }));
+      },
+
+      resetSample: () => {
+        set(createDefaultPersistedData());
+      },
+
+      clearAll: () => {
+        set({
+          goals: [],
+          plans: [
+            {
+              id: makeId('plan'),
+              name: 'Plan A',
+              incomes: [],
+              outcomes: [],
+            },
+          ],
+        });
+      },
+
+      setHasHydrated: (hydrated) => {
+        set({ hasHydrated: hydrated });
+      },
     }),
     {
-      name: 'when-ya:local-plan:v1',
+      name: LOCAL_PLAN_STORAGE_KEY,
+      version: 2,
       storage: createJSONStorage(() => localStorage),
       partialize: (state) => ({
         goals: state.goals,
-        incomes: state.incomes,
-        outcomes: state.outcomes,
+        plans: state.plans,
       }),
+      migrate: (persistedState: unknown, version: number): LocalPlanPersistedData => {
+        if (!persistedState || typeof persistedState !== 'object') {
+          return createDefaultPersistedData();
+        }
+        const raw = persistedState as Record<string, unknown>;
+        const goals = Array.isArray(raw.goals)
+          ? (raw.goals as LocalGoal[])
+          : getDefaultGoals();
+
+        if (version < 2 || !Array.isArray(raw.plans)) {
+          const incomes = Array.isArray(raw.incomes)
+            ? (raw.incomes as LocalIncome[])
+            : [];
+          const outcomes = Array.isArray(raw.outcomes)
+            ? (raw.outcomes as LocalOutcome[]).map((out) => ({
+                ...out,
+                frequency: out.frequency ?? ('monthly' as const),
+              }))
+            : [];
+          return {
+            goals,
+            plans: [
+              {
+                id: 'plan-migrated-1',
+                name: 'Plan A (Utama)',
+                incomes,
+                outcomes,
+              },
+            ],
+          };
+        }
+
+        const plans = (raw.plans as LocalScenarioPlan[]).map((plan, idx) => ({
+          id: typeof plan.id === 'string' && plan.id ? plan.id : makeId('plan'),
+          name:
+            typeof plan.name === 'string' && plan.name.trim()
+              ? plan.name
+              : nextPlanLetter(idx),
+          incomes: Array.isArray(plan.incomes) ? plan.incomes : [],
+          outcomes: Array.isArray(plan.outcomes)
+            ? plan.outcomes.map((out) => ({
+                ...out,
+                frequency: out.frequency ?? ('monthly' as const),
+              }))
+            : [],
+        }));
+
+        if (plans.length === 0) {
+          return {
+            goals,
+            plans: getDefaultPlans(),
+          };
+        }
+
+        return { goals, plans };
+      },
       onRehydrateStorage: () => (state) => {
         state?.setHasHydrated(true);
       },

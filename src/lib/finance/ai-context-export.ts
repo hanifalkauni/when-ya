@@ -99,11 +99,20 @@ function formatPlanMarkdownSection(
   } else {
     for (const out of activeOutcomes) {
       const catLabel = out.type === 'goal' ? `Goal: ${out.goalTitle ?? 'Goal'}` : 'Expense';
-      const freqLabel = out.frequency === 'one_time' ? 'One-Time' : 'Monthly';
+      const freqLabel =
+        out.frequency === 'one_time'
+          ? out.installmentMonths > 1
+            ? `Cicilan ${out.installmentMonths} bln`
+            : 'One-Time'
+          : 'Monthly';
+      const tenorSuffix =
+        out.frequency === 'one_time' && out.installmentMonths > 1
+          ? `/bln (Total ${formatIDR(out.totalAmount)})`
+          : '';
       const modeDetail =
         out.valueMode === 'percent'
-          ? `${out.percent ?? out.percentOfIncome}% dari income → ${formatIDR(out.amount)}`
-          : `${formatIDR(out.amount)} (${out.percentOfIncome.toFixed(1)}% dari income)`;
+          ? `${out.percent ?? out.percentOfIncome}% dari income → ${formatIDR(out.amount)}${tenorSuffix}`
+          : `${formatIDR(out.amount)}${tenorSuffix} (${out.percentOfIncome.toFixed(1)}% dari income)`;
       lines.push(`  - ${out.title} [${catLabel} | ${freqLabel}]: ${modeDetail}`);
     }
   }
@@ -115,11 +124,18 @@ function formatPlanMarkdownSection(
     );
     for (const out of inactiveOutcomes) {
       const catLabel = out.type === 'goal' ? `Goal: ${out.goalTitle ?? 'Goal'}` : 'Expense';
-      const freqLabel = out.frequency === 'one_time' ? 'One-Time' : 'Monthly';
+      const freqLabel =
+        out.frequency === 'one_time'
+          ? out.installmentMonths > 1
+            ? `Cicilan ${out.installmentMonths} bln`
+            : 'One-Time'
+          : 'Monthly';
       const valLabel =
         out.valueMode === 'percent'
-          ? `${out.percent ?? 0}% (≈ ${formatIDR(out.amount)})`
-          : formatIDR(out.amount);
+          ? `${out.percent ?? 0}% (≈ ${formatIDR(out.amount)}${out.installmentMonths > 1 ? `/bln, Total ${formatIDR(out.totalAmount)}` : ''})`
+          : out.installmentMonths > 1
+            ? `${formatIDR(out.amount)}/bln (Total ${formatIDR(out.totalAmount)})`
+            : formatIDR(out.amount);
       lines.push(`  - [Nonaktif] ${out.title} [${catLabel} | ${freqLabel}]: ${valLabel}`);
     }
   }
@@ -260,8 +276,10 @@ export function buildAiAnalysisContext(params: {
             title: out.title,
             type: out.type,
             frequency: out.frequency,
+            installmentMonths: out.installmentMonths,
             valueMode: out.valueMode,
             percentInput: out.percent ?? null,
+            totalAmount: out.totalAmount,
             resolvedAmount: out.amount,
             percentOfIncome: out.percentOfIncome,
             goalTitle: out.goalTitle ?? null,
@@ -272,8 +290,10 @@ export function buildAiAnalysisContext(params: {
                   title: out.title,
                   type: out.type,
                   frequency: out.frequency,
+                  installmentMonths: out.installmentMonths,
                   valueMode: out.valueMode,
                   percentInput: out.percent ?? null,
+                  totalAmount: out.totalAmount,
                   referenceAmount: out.amount,
                   goalTitle: out.goalTitle ?? null,
                 })),

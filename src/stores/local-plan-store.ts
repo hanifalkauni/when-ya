@@ -347,10 +347,15 @@ export const useLocalPlanStore = create<LocalPlanState>()(
 
       addOutcome: (planId, input) => {
         const id = makeId('out');
+        const frequency = input.frequency ?? 'monthly';
         const valueMode = input.valueMode ?? 'nominal';
         const normalized: LocalOutcome = {
           ...input,
-          frequency: input.frequency ?? 'monthly',
+          frequency,
+          installmentMonths:
+            frequency === 'one_time'
+              ? Math.max(1, Math.min(120, Math.round(input.installmentMonths ?? 1)))
+              : undefined,
           valueMode,
           percent: valueMode === 'percent' ? input.percent : undefined,
           enabled: input.enabled ?? true,
@@ -434,6 +439,7 @@ export const useLocalPlanStore = create<LocalPlanState>()(
                         ...o,
                         amount: safeAmount,
                         frequency: 'monthly',
+                        installmentMonths: undefined,
                         valueMode: 'nominal',
                         percent: undefined,
                         enabled: true,

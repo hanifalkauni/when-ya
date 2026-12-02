@@ -598,4 +598,96 @@ describe('Local Budget Planner Engine', () => {
     expect(parsed.plans[0]!.summary.totalAnnualIncome).toBe(12_000_000);
     expect(parsed.plans[0]!.inactiveOutcomes).toHaveLength(1);
   });
+
+  it('supports installmentMonths tenors (1, 2, 3, 4+ months) on one-time outcomes for expenses, goal lump sums, and AI export', () => {
+    const installmentOutcomes: LocalOutcome[] = [
+      {
+        id: 'o-cc-3m',
+        title: 'Cicilan CC Laptop',
+        type: 'expense',
+        frequency: 'one_time',
+        installmentMonths: 3,
+        amount: 3_000_000,
+      },
+      {
+        id: 'o-paylater-1m',
+        title: 'Paylater Sekali Bayar',
+        type: 'expense',
+        frequency: 'one_time',
+        amount: 500_000,
+      },
+      {
+        id: 'o-goal-3m',
+        title: 'Bonus Cicil Dana Darurat 3x',
+        type: 'goal',
+        frequency: 'one_time',
+        installmentMonths: 3,
+        goalId: 'g1',
+        amount: 21_000_000, // Goal g1 needs 20M -> finishes cleanly within 3 months
+      },
+    ];
+
+    const summary = computeLocalPlanSummary({
+      goals: [goals[0]!],
+      incomes: [{ id: 'i1', source: 'Gaji', amount: 10_000_000 }],
+      outcomes: installmentOutcomes,
+      todayIso: '2026-01-01',
+    });
+
+    expect(summary.outcomesWithPercent[0]!.installmentMonths).toBe(3);
+    expect(summary.outcomesWithPercent[0]!.totalAmount).toBe(3_000_000);
+    expect(summary.outcomesWithPercent[0]!.amount).toBe(1_000_000);
+    expect(summary.outcomesWithPercent[0]!.percentOfIncome).toBe(10);
+
+    expect(summary.outcomesWithPercent[1]!.installmentMonths).toBe(1);
+    expect(summary.outcomesWithPercent[1]!.totalAmount).toBe(500_000);
+    expect(summary.outcomesWithPercent[1]!.amount).toBe(500_000);
+
+    expect(summary.totalOneTimeExpenseOutcome).toBe(1_500_000);
+    expect(summary.totalGoalOutcome).toBe(7_000_000);
+    expect(summary.totalOneTimeOutcome).toBe(8_500_000);
+    expect(summary.remainingCashflow).toBe(1_500_000);
+
+    expect(summary.estimatedGoals[0]!.monthsNeeded).toBe(3);
+    expect(summary.estimatedGoals[0]!.oneTimeBudget).toBe(21_000_000);
+
+    const comparison = compareLocalPlans({
+      goals: [goals[0]!],
+      plans: [
+        {
+          id: 'plan-cc',
+          name: 'Plan Cicilan',
+          incomes: [{ id: 'i1', source: 'Gaji', amount: 10_000_000 }],
+          outcomes: installmentOutcomes,
+        },
+      ],
+      todayIso: '2026-01-01',
+    });
+
+    const md = buildAiAnalysisContext({
+      goals: [goals[0]!],
+      comparison,
+      todayIso: '2026-01-01',
+    });
+    expect(md).toContain('Cicilan 3 bln');
+    expect(md).toMatch(/Total Rp\s*3\.000\.000/);
+
+    const jsonParsed = JSON.parse(
+      buildAiAnalysisContext({
+        goals: [goals[0]!],
+        comparison,
+        todayIso: '2026-01-01',
+        options: { format: 'json' },
+      })
+    ) as {
+      plans: Array<{
+        activeOutcomes: Array<{ installmentMonths: number; totalAmount: number; resolvedAmount: number }>;
+      }>;
+    };
+    expect(jsonParsed.plans[0]!.activeOutcomes[0]).toMatchObject({
+      installmentMonths: 3,
+      totalAmount: 3_000_000,
+      resolvedAmount: 1_000_000,
+    });
+  });
 });

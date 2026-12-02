@@ -1,6 +1,6 @@
 import { diffDaysUtc, formatCountdown } from './date-utils';
 import { simulateRoadmap } from './engine';
-import type { GoalCategory, SimGoalInput } from './types';
+import type { GoalCategory, LumpSumEvent, SimGoalInput } from './types';
 
 export type OutcomeFrequency = 'monthly' | 'one_time';
 export type IncomeFrequency = 'monthly' | 'annual';
@@ -34,6 +34,7 @@ export interface LocalOutcome {
   title: string;
   type: 'expense' | 'goal';
   frequency?: OutcomeFrequency;
+  installmentMonths?: number;
   valueMode?: OutcomeValueMode;
   percent?: number;
   goalId?: string;
@@ -43,6 +44,8 @@ export interface LocalOutcome {
 
 export interface OutcomeWithPercent extends LocalOutcome {
   frequency: OutcomeFrequency;
+  installmentMonths: number;
+  totalAmount: number;
   valueMode: OutcomeValueMode;
   percent?: number;
   percentOfIncome: number;
@@ -174,6 +177,8 @@ export function computeLocalPlanSummary(params: {
   let inactiveOutcomeCount = 0;
   const goalBudgetMap: Record<string, number> = {};
   const goalOneTimeMap: Record<string, number> = {};
+  const goalOneTimeMonthlyMap: Record<string, number> = {};
+  const goalLumpSumsMap: Record<string, LumpSumEvent[]> = {};
 
   const outcomesWithPercent: OutcomeWithPercent[] = outcomes.map((item) => {
     const enabled = item.enabled !== false;
@@ -182,30 +187,51 @@ export function computeLocalPlanSummary(params: {
       valueMode === 'percent' && typeof item.percent === 'number' && Number.isFinite(item.percent)
         ? Math.max(0, Math.round(item.percent * 100) / 100)
         : undefined;
-    const safeAmount = resolveOutcomeAmount(item, totalIncome);
     const frequency: OutcomeFrequency = item.frequency ?? 'monthly';
+    const installmentMonths =
+      frequency === 'one_time'
+        ? Math.max(1, Math.min(120, Math.round(item.installmentMonths ?? 1)))
+        : 1;
+    const totalAmount = resolveOutcomeAmount(item, totalIncome);
+    const monthlyImpact =
+      frequency === 'one_time' && installmentMonths > 1
+        ? Math.round(totalAmount / installmentMonths)
+        : totalAmount;
     const linkedGoal = item.type === 'goal' && item.goalId ? goalMap.get(item.goalId) : undefined;
 
     if (!enabled) {
       inactiveOutcomeCount++;
     } else {
       if (frequency === 'one_time') {
-        totalOneTimeOutcome += safeAmount;
+        totalOneTimeOutcome += monthlyImpact;
       } else {
-        totalMonthlyOutcome += safeAmount;
+        totalMonthlyOutcome += monthlyImpact;
       }
 
       if (item.type === 'goal' && linkedGoal) {
-        totalGoalOutcome += safeAmount;
+        totalGoalOutcome += monthlyImpact;
         if (frequency === 'one_time') {
-          goalOneTimeMap[linkedGoal.id] = (goalOneTimeMap[linkedGoal.id] ?? 0) + safeAmount;
+          goalOneTimeMap[linkedGoal.id] = (goalOneTimeMap[linkedGoal.id] ?? 0) + totalAmount;
+          goalOneTimeMonthlyMap[linkedGoal.id] =
+            (goalOneTimeMonthlyMap[linkedGoal.id] ?? 0) + monthlyImpact;
+          const events = goalLumpSumsMap[linkedGoal.id] ?? [];
+          for (let m = 1; m <= installmentMonths; m++) {
+            const chunk =
+              m === installmentMonths
+                ? Math.max(0, totalAmount - monthlyImpact * (installmentMonths - 1))
+                : monthlyImpact;
+            if (chunk > 0) {
+              events.push({ monthOffset: m, amount: chunk, recurrence: 'once' });
+            }
+          }
+          goalLumpSumsMap[linkedGoal.id] = events;
         } else {
-          goalBudgetMap[linkedGoal.id] = (goalBudgetMap[linkedGoal.id] ?? 0) + safeAmount;
+          goalBudgetMap[linkedGoal.id] = (goalBudgetMap[linkedGoal.id] ?? 0) + monthlyImpact;
         }
       } else if (frequency === 'one_time') {
-        totalOneTimeExpenseOutcome += safeAmount;
+        totalOneTimeExpenseOutcome += monthlyImpact;
       } else {
-        totalMonthlyExpenseOutcome += safeAmount;
+        totalMonthlyExpenseOutcome += monthlyImpact;
       }
     }
 
@@ -213,10 +239,12 @@ export function computeLocalPlanSummary(params: {
       ...item,
       enabled,
       frequency,
+      installmentMonths,
+      totalAmount,
       valueMode,
       percent: normalizedPercent,
-      amount: safeAmount,
-      percentOfIncome: calcPercent(safeAmount, totalIncome),
+      amount: monthlyImpact,
+      percentOfIncome: calcPercent(monthlyImpact, totalIncome),
       goalTitle: linkedGoal?.title,
     };
   });
@@ -257,21 +285,19 @@ export function computeLocalPlanSummary(params: {
       overflowStrategy: 'proportional',
       inflationEnabled: false,
       inflationRateBps: 0,
-      lumpSums:
-        oneTimeBudget > 0
-          ? [{ monthOffset: 1, amount: oneTimeBudget, recurrence: 'once' }]
-          : [],
+      lumpSums: goalLumpSumsMap[goal.id] ?? [],
     });
 
     const simGoal = sim.goals[0]!;
     const remainingAmount = Math.max(0, goal.targetAmount - goal.currentBalance);
     const monthsNeeded = simGoal.unreachableHorizon ? null : sim.totalMonthsSimulated;
+    const oneTimeMonthlyBudget = goalOneTimeMonthlyMap[goal.id] ?? 0;
 
     estimatedGoals.push({
       goal,
       monthlyBudget,
       oneTimeBudget,
-      percentOfIncome: calcPercent(monthlyBudget + oneTimeBudget, totalIncome),
+      percentOfIncome: calcPercent(monthlyBudget + oneTimeMonthlyBudget, totalIncome),
       remainingAmount,
       progressPct: simGoal.progressPct,
       completedDateIso: simGoal.completedDateIso,

@@ -57,6 +57,8 @@ export function OutcomeSection({
 
   const [type, setType] = useState<'expense' | 'goal'>('expense');
   const [frequency, setFrequency] = useState<OutcomeFrequency>('monthly');
+  const [tenorPreset, setTenorPreset] = useState<string>('1');
+  const [customTenorStr, setCustomTenorStr] = useState<string>('5');
   const [valueMode, setValueMode] = useState<OutcomeValueMode>('nominal');
   const [goalId, setGoalId] = useState<string>(goals[0]?.id ?? '');
   const [title, setTitle] = useState('');
@@ -68,6 +70,7 @@ export function OutcomeSection({
   const [editValueMode, setEditValueMode] = useState<OutcomeValueMode>('nominal');
   const [editValueStr, setEditValueStr] = useState('');
   const [editFreq, setEditFreq] = useState<OutcomeFrequency>('monthly');
+  const [editTenorStr, setEditTenorStr] = useState<string>('1');
 
   useEffect(() => {
     if (!preselectedGoalId) return;
@@ -117,6 +120,17 @@ export function OutcomeSection({
     setEditValueMode(nextMode);
   };
 
+  const rawTenor =
+    frequency === 'one_time'
+      ? tenorPreset === 'custom'
+        ? Number(customTenorStr)
+        : Number(tenorPreset)
+      : 1;
+  const previewTenor =
+    frequency === 'one_time' && Number.isFinite(rawTenor) && rawTenor >= 1
+      ? Math.min(120, Math.round(rawTenor))
+      : 1;
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const parsed = Number(valueStr);
@@ -129,6 +143,17 @@ export function OutcomeSection({
       setError('Nominal outcome harus lebih besar dari 0.');
       return;
     }
+
+    if (
+      frequency === 'one_time' &&
+      (!Number.isFinite(rawTenor) || rawTenor < 1 || rawTenor > 120)
+    ) {
+      setError('Tenor cicilan harus antara 1 sampai 120 bulan.');
+      return;
+    }
+
+    const resolvedTenor =
+      frequency === 'one_time' ? Math.round(rawTenor) : undefined;
 
     const normalizedPercent =
       valueMode === 'percent' ? Math.round(parsed * 100) / 100 : undefined;
@@ -158,6 +183,7 @@ export function OutcomeSection({
         title: resolvedTitle,
         type: 'goal',
         frequency,
+        installmentMonths: resolvedTenor,
         valueMode,
         percent: normalizedPercent,
         goalId: selectedGoal.id,
@@ -174,6 +200,7 @@ export function OutcomeSection({
         title: trimmed,
         type: 'expense',
         frequency,
+        installmentMonths: resolvedTenor,
         valueMode,
         percent: normalizedPercent,
         amount: resolvedAmount,
@@ -182,6 +209,7 @@ export function OutcomeSection({
 
     setTitle('');
     setValueStr('');
+    setTenorPreset('1');
     setError(null);
   };
 
@@ -189,11 +217,12 @@ export function OutcomeSection({
     setEditingId(item.id);
     setEditTitle(item.title);
     setEditFreq(item.frequency);
+    setEditTenorStr(String(item.installmentMonths));
     setEditValueMode(item.valueMode);
     setEditValueStr(
       item.valueMode === 'percent'
         ? String(item.percent ?? item.percentOfIncome)
-        : String(item.amount)
+        : String(item.totalAmount)
     );
   };
 
@@ -202,6 +231,13 @@ export function OutcomeSection({
     const parsed = Number(editValueStr);
     if (!trimmed || !Number.isFinite(parsed) || parsed <= 0) return;
     if (editValueMode === 'percent' && parsed > 1000) return;
+
+    let resolvedEditTenor: number | undefined;
+    if (editFreq === 'one_time') {
+      const parsedTenor = Number(editTenorStr);
+      if (!Number.isFinite(parsedTenor) || parsedTenor < 1 || parsedTenor > 120) return;
+      resolvedEditTenor = Math.round(parsedTenor);
+    }
 
     const normalizedPercent =
       editValueMode === 'percent' ? Math.round(parsed * 100) / 100 : undefined;
@@ -223,6 +259,7 @@ export function OutcomeSection({
     updateOutcome(planId, outcomeId, {
       title: trimmed,
       frequency: editFreq,
+      installmentMonths: resolvedEditTenor,
       valueMode: editValueMode,
       percent: normalizedPercent,
       amount: resolvedAmount,
@@ -237,8 +274,20 @@ export function OutcomeSection({
       if (summary.totalIncome <= 0) {
         return 'Isi Income dulu agar nominal Rp terhitung (persentase tetap disimpan)';
       }
-      const resolved = Math.round((summary.totalIncome * parsedInput) / 100);
-      return `= ${formatIDR(resolved)} (otomatis mengikuti income plan)`;
+      const resolvedTotal = Math.round((summary.totalIncome * parsedInput) / 100);
+      if (previewTenor > 1) {
+        const monthly = Math.round(resolvedTotal / previewTenor);
+        return `Total ${formatIDR(resolvedTotal)} • Cicilan: ${formatIDR(monthly)}/bln × ${previewTenor} bln`;
+      }
+      return `= ${formatIDR(resolvedTotal)} (otomatis mengikuti income plan)`;
+    }
+    if (previewTenor > 1) {
+      const monthly = Math.round(parsedInput / previewTenor);
+      const pctSuffix =
+        summary.totalIncome > 0
+          ? ` (${(Math.round((monthly / summary.totalIncome) * 1000) / 10).toFixed(1)}% income/bln)`
+          : '';
+      return `Cicilan: ${formatIDR(monthly)}/bln × ${previewTenor} bln${pctSuffix}`;
     }
     if (summary.totalIncome > 0) {
       const pct = Math.round((parsedInput / summary.totalIncome) * 1000) / 10;
@@ -249,6 +298,8 @@ export function OutcomeSection({
 
   const typeSelectId = `out-type-${planId}`;
   const freqSelectId = `out-freq-${planId}`;
+  const tenorSelectId = `out-tenor-${planId}`;
+  const customTenorInputId = `out-tenor-custom-${planId}`;
   const goalSelectId = `out-goal-${planId}`;
   const titleInputId = `out-title-${planId}`;
   const amountInputId = `out-amount-${planId}`;
@@ -422,6 +473,49 @@ export function OutcomeSection({
             </div>
           </div>
 
+          {frequency === 'one_time' ? (
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-12 sm:items-end">
+              <div
+                className={
+                  tenorPreset === 'custom' ? 'sm:col-span-8 space-y-1' : 'sm:col-span-12 space-y-1'
+                }
+              >
+                <Label htmlFor={tenorSelectId}>Tenor Pembayaran (CC / Paylater)</Label>
+                <select
+                  id={tenorSelectId}
+                  value={tenorPreset}
+                  onChange={(e) => setTenorPreset(e.target.value)}
+                  className="flex h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs sm:text-sm text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F766E]"
+                >
+                  <option value="1">1 Bulan (Sekali Bayar)</option>
+                  <option value="2">2 Bulan (Cicilan 2x)</option>
+                  <option value="3">3 Bulan (Cicilan 3x)</option>
+                  <option value="4">4 Bulan (Cicilan 4x)</option>
+                  <option value="6">6 Bulan (Cicilan 6x)</option>
+                  <option value="9">9 Bulan (Cicilan 9x)</option>
+                  <option value="12">12 Bulan (Cicilan 12x)</option>
+                  <option value="custom">Custom (Isi Jumlah Bulan)</option>
+                </select>
+              </div>
+              {tenorPreset === 'custom' ? (
+                <div className="sm:col-span-4 space-y-1">
+                  <Label htmlFor={customTenorInputId}>Jumlah Bulan</Label>
+                  <Input
+                    id={customTenorInputId}
+                    type="number"
+                    min={1}
+                    max={120}
+                    step="1"
+                    value={customTenorStr}
+                    onChange={(e) => setCustomTenorStr(e.target.value)}
+                    placeholder="5"
+                    className="h-9 bg-white tabular-nums text-xs sm:text-sm"
+                  />
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
           {type === 'goal' ? (
             <div className="space-y-1">
               <Label htmlFor={goalSelectId}>Pilih Target Financial Goal</Label>
@@ -473,7 +567,11 @@ export function OutcomeSection({
             <div className="sm:col-span-5 space-y-1">
               <div className="flex items-center justify-between gap-2">
                 <Label htmlFor={amountInputId}>
-                  {valueMode === 'percent' ? 'Persentase (%)' : 'Nominal (Rp)'}
+                  {valueMode === 'percent'
+                    ? 'Persentase (%)'
+                    : frequency === 'one_time' && previewTenor > 1
+                      ? 'Total Tagihan (Rp)'
+                      : 'Nominal (Rp)'}
                 </Label>
                 <div
                   role="group"
@@ -570,6 +668,21 @@ export function OutcomeSection({
                         <option value="monthly">Monthly</option>
                         <option value="one_time">One-Time</option>
                       </select>
+                      {editFreq === 'one_time' ? (
+                        <div className="flex items-center gap-1">
+                          <Input
+                            type="number"
+                            min={1}
+                            max={120}
+                            step="1"
+                            value={editTenorStr}
+                            onChange={(e) => setEditTenorStr(e.target.value)}
+                            className="h-8 w-16 tabular-nums text-xs"
+                            aria-label="Edit tenor cicilan bulan"
+                          />
+                          <span className="text-[11px] text-slate-500">bln</span>
+                        </div>
+                      ) : null}
                       <div
                         role="group"
                         aria-label="Edit mode nilai outcome"
@@ -681,7 +794,9 @@ export function OutcomeSection({
                               {item.frequency === 'one_time' ? (
                                 <>
                                   <CalendarClock className="h-3 w-3" />
-                                  One-Time
+                                  {item.installmentMonths > 1
+                                    ? `Cicilan ${item.installmentMonths} bln`
+                                    : 'One-Time'}
                                 </>
                               ) : (
                                 <>
@@ -709,15 +824,25 @@ export function OutcomeSection({
                       </div>
 
                       <div className="flex items-center gap-1.5">
-                        <span
-                          className={`text-sm font-semibold tabular-nums ${
-                            item.enabled
-                              ? 'text-slate-900'
-                              : 'line-through text-slate-400'
-                          }`}
-                        >
-                          {formatIDR(item.amount)}
-                        </span>
+                        <div className="text-right">
+                          <span
+                            className={`text-sm font-semibold tabular-nums ${
+                              item.enabled
+                                ? 'text-slate-900'
+                                : 'line-through text-slate-400'
+                            }`}
+                          >
+                            {formatIDR(item.amount)}
+                            {item.frequency === 'one_time' && item.installmentMonths > 1 ? (
+                              <span className="text-xs font-normal text-slate-500">/bln</span>
+                            ) : null}
+                          </span>
+                          {item.frequency === 'one_time' && item.installmentMonths > 1 ? (
+                            <p className="text-[11px] text-slate-500 tabular-nums">
+                              Total {formatIDR(item.totalAmount)}
+                            </p>
+                          ) : null}
+                        </div>
                         <Button
                           type="button"
                           size="icon"

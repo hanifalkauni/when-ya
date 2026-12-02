@@ -100,7 +100,12 @@ export function PlanComparisonSection({
                       key={ep.plan.id}
                       className="px-3.5 py-2.5 font-semibold text-[#0F766E] tabular-nums"
                     >
-                      {formatIDR(ep.summary.totalIncome)}
+                      <div>{formatIDR(ep.summary.totalIncome)}</div>
+                      {ep.summary.totalAnnualIncome > 0 ? (
+                        <div className="text-[11px] font-normal text-slate-500">
+                          + {formatIDR(ep.summary.totalAnnualIncome)}/thn (THR/Bonus)
+                        </div>
+                      ) : null}
                     </td>
                   ))}
                 </tr>

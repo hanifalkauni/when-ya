@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   compareLocalPlans,
   computeLocalPlanSummary,
+  mergeCopiedPlanItems,
   type LocalGoal,
   type LocalIncome,
   type LocalOutcome,
@@ -367,5 +368,155 @@ describe('Local Budget Planner Engine', () => {
     expect(summary.totalOutcome).toBe(0);
     expect(summary.outcomesWithPercent[0]!.amount).toBe(0);
     expect(summary.isOverBudget).toBe(false);
+  });
+
+  it('appends or replaces copied plan items with fresh unique IDs and preserved attributes', () => {
+    const existing: LocalIncome[] = [{ id: 'inc-old', source: 'Bonus', amount: 2_000_000 }];
+    const sourceIncomes: LocalIncome[] = [
+      { id: 'inc-src-1', source: 'Gaji Utama', amount: 15_000_000 },
+      { id: 'inc-src-2', source: 'Dividen', amount: 1_500_000 },
+    ];
+
+    let seq = 0;
+    const nextId = () => `new-${++seq}`;
+
+    const appended = mergeCopiedPlanItems(existing, sourceIncomes, 'append', nextId);
+    expect(appended).toHaveLength(3);
+    expect(appended[0]!.id).toBe('inc-old');
+    expect(appended[1]).toEqual({ id: 'new-1', source: 'Gaji Utama', amount: 15_000_000 });
+    expect(appended[2]).toEqual({ id: 'new-2', source: 'Dividen', amount: 1_500_000 });
+    expect(appended[1]).not.toBe(sourceIncomes[0]);
+
+    const sourceOutcomes: LocalOutcome[] = [
+      {
+        id: 'out-src-1',
+        title: 'Tabung Dana Darurat',
+        type: 'goal',
+        frequency: 'monthly',
+        valueMode: 'percent',
+        percent: 20,
+        goalId: 'g1',
+        amount: 3_000_000,
+      },
+      {
+        id: 'out-src-2',
+        title: 'Cicilan CC',
+        type: 'expense',
+        frequency: 'one_time',
+        valueMode: 'nominal',
+        amount: 1_200_000,
+      },
+    ];
+    const targetOutcomes: LocalOutcome[] = [
+      { id: 'out-old', title: 'Lama', type: 'expense', frequency: 'monthly', amount: 500_000 },
+    ];
+
+    const replaced = mergeCopiedPlanItems(targetOutcomes, sourceOutcomes, 'replace', nextId);
+    expect(replaced).toHaveLength(2);
+    expect(replaced[0]).toEqual({
+      id: 'new-3',
+      title: 'Tabung Dana Darurat',
+      type: 'goal',
+      frequency: 'monthly',
+      valueMode: 'percent',
+      percent: 20,
+      goalId: 'g1',
+      amount: 3_000_000,
+    });
+    expect(replaced[1]!.id).toBe('new-4');
+    expect(replaced[1]!.frequency).toBe('one_time');
+  });
+
+  it('excludes inactive outcomes (enabled: false) from expenses, goals, and cashflow while retaining reference amounts', () => {
+    const testOutcomes: LocalOutcome[] = [
+      {
+        id: 'o-active-exp',
+        title: 'Biaya Hidup',
+        type: 'expense',
+        frequency: 'monthly',
+        amount: 5_000_000,
+      },
+      {
+        id: 'o-inactive-exp',
+        title: 'Langganan Gym',
+        type: 'expense',
+        frequency: 'monthly',
+        amount: 2_000_000,
+        enabled: false,
+      },
+      {
+        id: 'o-inactive-goal',
+        title: 'Nabung Dana Darurat',
+        type: 'goal',
+        frequency: 'monthly',
+        goalId: 'g1',
+        amount: 4_000_000,
+        enabled: false,
+      },
+    ];
+
+    const summary = computeLocalPlanSummary({
+      goals: [goals[0]!],
+      incomes: [{ id: 'i1', source: 'Gaji', amount: 15_000_000 }],
+      outcomes: testOutcomes,
+      todayIso: '2026-01-01',
+    });
+
+    expect(summary.totalMonthlyExpenseOutcome).toBe(5_000_000);
+    expect(summary.totalGoalOutcome).toBe(0);
+    expect(summary.totalOutcome).toBe(5_000_000);
+    expect(summary.remainingCashflow).toBe(10_000_000);
+    expect(summary.inactiveOutcomeCount).toBe(2);
+    expect(summary.estimatedGoals).toHaveLength(0);
+    expect(summary.unbudgetedGoalCount).toBe(1);
+    expect(summary.goalBudgetMap['g1']).toBeUndefined();
+
+    expect(summary.outcomesWithPercent[0]!.enabled).toBe(true);
+    expect(summary.outcomesWithPercent[1]!.enabled).toBe(false);
+    expect(summary.outcomesWithPercent[1]!.amount).toBe(2_000_000);
+    expect(summary.outcomesWithPercent[2]!.enabled).toBe(false);
+    expect(summary.outcomesWithPercent[2]!.amount).toBe(4_000_000);
+  });
+
+  it('prorates annual incomes (e.g. THR / Bonus) over 12 months and scales percentage outcomes', () => {
+    const testIncomes: LocalIncome[] = [
+      { id: 'inc-salary', source: 'Gaji Bulanan', amount: 10_000_000 }, // omits frequency -> defaults to monthly
+      { id: 'inc-thr', source: 'THR', frequency: 'annual', amount: 12_000_000 }, // +1M/bln
+      { id: 'inc-bonus', source: 'Bonus Tahunan', frequency: 'annual', amount: 24_000_000 }, // +2M/bln
+    ];
+    const testOutcomes: LocalOutcome[] = [
+      {
+        id: 'o-pct',
+        title: 'Nabung 20%',
+        type: 'goal',
+        frequency: 'monthly',
+        valueMode: 'percent',
+        percent: 20,
+        goalId: 'g1',
+        amount: 0,
+      },
+    ];
+
+    const summary = computeLocalPlanSummary({
+      goals: [goals[0]!],
+      incomes: testIncomes,
+      outcomes: testOutcomes,
+      todayIso: '2026-01-01',
+    });
+
+    expect(summary.totalMonthlyIncome).toBe(10_000_000);
+    expect(summary.totalAnnualIncome).toBe(36_000_000);
+    expect(summary.totalAnnualIncomeMonthlyEquivalent).toBe(3_000_000);
+    expect(summary.totalIncome).toBe(13_000_000);
+
+    expect(summary.incomesWithMonthly[0]!.frequency).toBe('monthly');
+    expect(summary.incomesWithMonthly[0]!.monthlyEquivalent).toBe(10_000_000);
+    expect(summary.incomesWithMonthly[1]!.frequency).toBe('annual');
+    expect(summary.incomesWithMonthly[1]!.monthlyEquivalent).toBe(1_000_000);
+    expect(summary.incomesWithMonthly[2]!.monthlyEquivalent).toBe(2_000_000);
+
+    // 20% of 13,000,000 = 2,600,000
+    expect(summary.totalGoalOutcome).toBe(2_600_000);
+    expect(summary.remainingCashflow).toBe(10_400_000);
   });
 });

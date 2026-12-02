@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   CalendarClock,
   Check,
+  Copy,
   Pencil,
   Plus,
   Repeat,
@@ -17,9 +18,11 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input, Label } from '@/components/ui/input';
+import { Switch } from '@/components/ui/primitives';
 import { formatIDR } from '@/lib/finance/format';
 import {
   resolveOutcomeAmount,
+  type CopyListMode,
   type LocalGoal,
   type LocalPlanSummary,
   type OutcomeFrequency,
@@ -27,6 +30,7 @@ import {
   type OutcomeWithPercent,
 } from '@/lib/finance/local-plan';
 import { useLocalPlanStore } from '@/stores/local-plan-store';
+import { CopyFromPlanPanel } from './copy-from-plan-panel';
 
 export function OutcomeSection({
   planId,
@@ -41,9 +45,15 @@ export function OutcomeSection({
   preselectedGoalId: string | null;
   onClearPreselectedGoal: () => void;
 }) {
+  const plans = useLocalPlanStore((s) => s.plans);
   const addOutcome = useLocalPlanStore((s) => s.addOutcome);
   const updateOutcome = useLocalPlanStore((s) => s.updateOutcome);
   const removeOutcome = useLocalPlanStore((s) => s.removeOutcome);
+  const toggleOutcomeEnabled = useLocalPlanStore((s) => s.toggleOutcomeEnabled);
+  const copyOutcomesFromPlan = useLocalPlanStore((s) => s.copyOutcomesFromPlan);
+
+  const [showCopyPanel, setShowCopyPanel] = useState(false);
+  const [copyMessage, setCopyMessage] = useState<string | null>(null);
 
   const [type, setType] = useState<'expense' | 'goal'>('expense');
   const [frequency, setFrequency] = useState<OutcomeFrequency>('monthly');
@@ -243,6 +253,27 @@ export function OutcomeSection({
   const titleInputId = `out-title-${planId}`;
   const amountInputId = `out-amount-${planId}`;
 
+  const copyOptions = plans
+    .filter((p) => p.id !== planId)
+    .map((p) => ({
+      id: p.id,
+      name: p.name,
+      count: p.outcomes.length,
+    }));
+
+  const handleCopyFromPlan = (
+    sourcePlanId: string,
+    sourcePlanName: string,
+    mode: CopyListMode
+  ) => {
+    const count = copyOutcomesFromPlan(planId, sourcePlanId, mode);
+    if (count > 0) {
+      setShowCopyPanel(false);
+      setCopyMessage(`${count} outcome disalin dari ${sourcePlanName}`);
+      setTimeout(() => setCopyMessage(null), 2500);
+    }
+  };
+
   return (
     <Card className="h-full border-slate-200/90">
       <CardHeader className="pb-3">
@@ -259,6 +290,23 @@ export function OutcomeSection({
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
+            {copyOptions.length > 0 ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setShowCopyPanel((v) => !v)}
+                className="h-7 px-2.5 text-xs"
+              >
+                <Copy className="h-3 w-3" />
+                Salin dari Plan
+              </Button>
+            ) : null}
+            {summary.inactiveOutcomeCount > 0 ? (
+              <Badge variant="slate" className="tabular-nums">
+                {summary.inactiveOutcomeCount} nonaktif
+              </Badge>
+            ) : null}
             <Badge
               variant={summary.isOverBudget ? 'rose' : 'indigo'}
               className="tabular-nums font-semibold"
@@ -270,6 +318,23 @@ export function OutcomeSection({
       </CardHeader>
 
       <CardContent className="space-y-4">
+        {showCopyPanel ? (
+          <CopyFromPlanPanel
+            planId={planId}
+            kindLabel="Outcome"
+            options={copyOptions}
+            currentCount={summary.outcomesWithPercent.length}
+            onCopy={handleCopyFromPlan}
+            onClose={() => setShowCopyPanel(false)}
+          />
+        ) : null}
+
+        {copyMessage ? (
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-[#0F766E]">
+            {copyMessage}
+          </div>
+        ) : null}
+
         {/* Breakdown strip */}
         <div className="grid grid-cols-3 gap-2 rounded-xl border border-slate-200 bg-slate-50/70 p-2.5 text-xs">
           <div>
@@ -482,7 +547,11 @@ export function OutcomeSection({
               return (
                 <div
                   key={item.id}
-                  className="rounded-xl border border-slate-200 bg-white px-3 py-2.5"
+                  className={`rounded-xl border px-3 py-2.5 transition-colors ${
+                    item.enabled
+                      ? 'border-slate-200 bg-white'
+                      : 'border-slate-200/80 bg-slate-50/80 opacity-75'
+                  }`}
                 >
                   {isEditing ? (
                     <div className="flex flex-wrap items-center gap-2">
@@ -568,54 +637,85 @@ export function OutcomeSection({
                     </div>
                   ) : (
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="min-w-0 flex-1 space-y-1">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="truncate text-sm font-medium text-slate-900">
-                            {item.title}
-                          </span>
-                          {item.type === 'goal' ? (
-                            <Badge variant="emerald" className="px-2 py-0.5 text-[11px]">
-                              <Target className="h-3 w-3" />
-                              {item.goalTitle ?? 'Goal'}
+                      <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                        <Switch
+                          checked={item.enabled}
+                          onCheckedChange={() => toggleOutcomeEnabled(planId, item.id)}
+                          aria-label={
+                            item.enabled
+                              ? `Nonaktifkan ${item.title}`
+                              : `Aktifkan ${item.title}`
+                          }
+                          className="mt-0.5 shrink-0"
+                        />
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={`truncate text-sm font-medium ${
+                                item.enabled
+                                  ? 'text-slate-900'
+                                  : 'line-through text-slate-400'
+                              }`}
+                            >
+                              {item.title}
+                            </span>
+                            {!item.enabled ? (
+                              <Badge variant="slate" className="px-2 py-0.5 text-[11px]">
+                                Nonaktif
+                              </Badge>
+                            ) : null}
+                            {item.type === 'goal' ? (
+                              <Badge variant="emerald" className="px-2 py-0.5 text-[11px]">
+                                <Target className="h-3 w-3" />
+                                {item.goalTitle ?? 'Goal'}
+                              </Badge>
+                            ) : (
+                              <Badge variant="slate" className="px-2 py-0.5 text-[11px]">
+                                Expense
+                              </Badge>
+                            )}
+                            <Badge
+                              variant={item.frequency === 'one_time' ? 'amber' : 'indigo'}
+                              className="px-2 py-0.5 text-[11px]"
+                            >
+                              {item.frequency === 'one_time' ? (
+                                <>
+                                  <CalendarClock className="h-3 w-3" />
+                                  One-Time
+                                </>
+                              ) : (
+                                <>
+                                  <Repeat className="h-3 w-3" />
+                                  Monthly
+                                </>
+                              )}
                             </Badge>
-                          ) : (
-                            <Badge variant="slate" className="px-2 py-0.5 text-[11px]">
-                              Expense
-                            </Badge>
-                          )}
-                          <Badge
-                            variant={item.frequency === 'one_time' ? 'amber' : 'indigo'}
-                            className="px-2 py-0.5 text-[11px]"
-                          >
-                            {item.frequency === 'one_time' ? (
+                          </div>
+                          <p className="text-xs text-slate-500 tabular-nums">
+                            {!item.enabled ? (
+                              'Tidak dihitung dalam expense/cashflow'
+                            ) : item.valueMode === 'percent' ? (
                               <>
-                                <CalendarClock className="h-3 w-3" />
-                                One-Time
+                                <span className="font-medium text-[#0F766E]">
+                                  {item.percent ?? item.percentOfIncome}% dari income (otomatis)
+                                </span>
+                                {summary.totalIncome <= 0 ? ' — isi Income dulu' : ''}
                               </>
                             ) : (
-                              <>
-                                <Repeat className="h-3 w-3" />
-                                Monthly
-                              </>
+                              `${item.percentOfIncome.toFixed(1)}% dari income plan`
                             )}
-                          </Badge>
+                          </p>
                         </div>
-                        <p className="text-xs text-slate-500 tabular-nums">
-                          {item.valueMode === 'percent' ? (
-                            <>
-                              <span className="font-medium text-[#0F766E]">
-                                {item.percent ?? item.percentOfIncome}% dari income (otomatis)
-                              </span>
-                              {summary.totalIncome <= 0 ? ' — isi Income dulu' : ''}
-                            </>
-                          ) : (
-                            `${item.percentOfIncome.toFixed(1)}% dari income plan`
-                          )}
-                        </p>
                       </div>
 
                       <div className="flex items-center gap-1.5">
-                        <span className="text-sm font-semibold text-slate-900 tabular-nums">
+                        <span
+                          className={`text-sm font-semibold tabular-nums ${
+                            item.enabled
+                              ? 'text-slate-900'
+                              : 'line-through text-slate-400'
+                          }`}
+                        >
                           {formatIDR(item.amount)}
                         </span>
                         <Button

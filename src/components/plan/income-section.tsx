@@ -1,34 +1,55 @@
 'use client';
 
 import { useState } from 'react';
-import { Pencil, Plus, Trash2, TrendingUp, Check, X } from 'lucide-react';
+import {
+  Check,
+  Copy,
+  Gift,
+  Pencil,
+  Plus,
+  Repeat,
+  Trash2,
+  TrendingUp,
+  X,
+} from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input, Label } from '@/components/ui/input';
 import { formatIDR } from '@/lib/finance/format';
-import type { LocalIncome } from '@/lib/finance/local-plan';
+import type {
+  CopyListMode,
+  IncomeFrequency,
+  IncomeWithMonthly,
+  LocalPlanSummary,
+} from '@/lib/finance/local-plan';
 import { useLocalPlanStore } from '@/stores/local-plan-store';
+import { CopyFromPlanPanel } from './copy-from-plan-panel';
 
 export function IncomeSection({
   planId,
-  incomes,
-  totalIncome,
+  summary,
 }: {
   planId: string;
-  incomes: LocalIncome[];
-  totalIncome: number;
+  summary: LocalPlanSummary;
 }) {
+  const plans = useLocalPlanStore((s) => s.plans);
   const addIncome = useLocalPlanStore((s) => s.addIncome);
   const updateIncome = useLocalPlanStore((s) => s.updateIncome);
   const removeIncome = useLocalPlanStore((s) => s.removeIncome);
+  const copyIncomesFromPlan = useLocalPlanStore((s) => s.copyIncomesFromPlan);
+
+  const [showCopyPanel, setShowCopyPanel] = useState(false);
+  const [copyMessage, setCopyMessage] = useState<string | null>(null);
 
   const [source, setSource] = useState('');
+  const [frequency, setFrequency] = useState<IncomeFrequency>('monthly');
   const [amountStr, setAmountStr] = useState('');
   const [error, setError] = useState<string | null>(null);
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editSource, setEditSource] = useState('');
+  const [editFreq, setEditFreq] = useState<IncomeFrequency>('monthly');
   const [editAmountStr, setEditAmountStr] = useState('');
 
   const handleAdd = (e: React.FormEvent) => {
@@ -45,6 +66,7 @@ export function IncomeSection({
     }
     addIncome(planId, {
       source: trimmed,
+      frequency,
       amount: Math.round(amount),
     });
     setSource('');
@@ -52,9 +74,10 @@ export function IncomeSection({
     setError(null);
   };
 
-  const startEdit = (item: LocalIncome) => {
+  const startEdit = (item: IncomeWithMonthly) => {
     setEditingId(item.id);
     setEditSource(item.source);
+    setEditFreq(item.frequency);
     setEditAmountStr(String(item.amount));
   };
 
@@ -64,13 +87,42 @@ export function IncomeSection({
     if (!trimmed || !Number.isFinite(amount) || amount <= 0) return;
     updateIncome(planId, incomeId, {
       source: trimmed,
+      frequency: editFreq,
       amount: Math.round(amount),
     });
     setEditingId(null);
   };
 
+  const parsedAmount = Number(amountStr);
+  const annualPreview =
+    frequency === 'annual' && Number.isFinite(parsedAmount) && parsedAmount > 0
+      ? `≈ ${formatIDR(Math.round(parsedAmount / 12))}/bln (dibagi 12 bulan untuk cashflow)`
+      : null;
+
   const sourceInputId = `inc-source-${planId}`;
+  const freqSelectId = `inc-freq-${planId}`;
   const amountInputId = `inc-amount-${planId}`;
+
+  const copyOptions = plans
+    .filter((p) => p.id !== planId)
+    .map((p) => ({
+      id: p.id,
+      name: p.name,
+      count: p.incomes.length,
+    }));
+
+  const handleCopyFromPlan = (
+    sourcePlanId: string,
+    sourcePlanName: string,
+    mode: CopyListMode
+  ) => {
+    const count = copyIncomesFromPlan(planId, sourcePlanId, mode);
+    if (count > 0) {
+      setShowCopyPanel(false);
+      setCopyMessage(`${count} income disalin dari ${sourcePlanName}`);
+      setTimeout(() => setCopyMessage(null), 2500);
+    }
+  };
 
   return (
     <Card className="h-full border-slate-200/90">
@@ -83,37 +135,108 @@ export function IncomeSection({
             <div>
               <CardTitle className="text-base">Income</CardTitle>
               <CardDescription className="text-xs">
-                Bisa tambah lebih dari 1 sumber pemasukan bulanan
+                Bisa tambah pemasukan bulanan maupun tahunan (THR / Bonus)
               </CardDescription>
             </div>
           </div>
-          <Badge variant="emerald" className="tabular-nums font-semibold">
-            Total: {formatIDR(totalIncome)}/bln
-          </Badge>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {copyOptions.length > 0 ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setShowCopyPanel((v) => !v)}
+                className="h-7 px-2.5 text-xs"
+              >
+                <Copy className="h-3 w-3" />
+                Salin dari Plan
+              </Button>
+            ) : null}
+            <Badge variant="emerald" className="tabular-nums font-semibold">
+              {summary.totalAnnualIncome > 0 ? 'Rata-rata: ' : 'Total: '}
+              {formatIDR(summary.totalIncome)}/bln
+            </Badge>
+          </div>
         </div>
       </CardHeader>
 
       <CardContent className="space-y-4">
-        <form onSubmit={handleAdd} className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-3">
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-12 sm:items-end">
-            <div className="sm:col-span-6 space-y-1">
+        {summary.totalAnnualIncome > 0 ? (
+          <div className="grid grid-cols-2 gap-2 rounded-xl border border-slate-200 bg-slate-50/70 p-2.5 text-xs">
+            <div>
+              <p className="text-slate-500">Rutin / Bulan</p>
+              <p className="font-semibold text-[#0F766E] tabular-nums">
+                {formatIDR(summary.totalMonthlyIncome)}
+              </p>
+            </div>
+            <div>
+              <p className="text-slate-500">Tahunan (THR / Bonus)</p>
+              <p className="font-semibold text-[#B45309] tabular-nums">
+                {formatIDR(summary.totalAnnualIncome)}/thn
+              </p>
+              <p className="text-[11px] text-slate-500 tabular-nums">
+                ≈ +{formatIDR(summary.totalAnnualIncomeMonthlyEquivalent)}/bln
+              </p>
+            </div>
+          </div>
+        ) : null}
+
+        {showCopyPanel ? (
+          <CopyFromPlanPanel
+            planId={planId}
+            kindLabel="Income"
+            options={copyOptions}
+            currentCount={summary.incomesWithMonthly.length}
+            onCopy={handleCopyFromPlan}
+            onClose={() => setShowCopyPanel(false)}
+          />
+        ) : null}
+
+        {copyMessage ? (
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-[#0F766E]">
+            {copyMessage}
+          </div>
+        ) : null}
+
+        <form onSubmit={handleAdd} className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2.5">
+          <div className="space-y-1">
+            <Label htmlFor={freqSelectId}>Tipe Frekuensi Income</Label>
+            <select
+              id={freqSelectId}
+              value={frequency}
+              onChange={(e) => setFrequency(e.target.value as IncomeFrequency)}
+              className="flex h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs sm:text-sm text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F766E]"
+            >
+              <option value="monthly">Monthly (Rutin Tiap Bulan)</option>
+              <option value="annual">Tahunan (Setahun Sekali — THR / Bonus)</option>
+            </select>
+          </div>
+
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-12 sm:items-end">
+            <div className="sm:col-span-5 space-y-1">
               <Label htmlFor={sourceInputId}>Sumber Income</Label>
               <Input
                 id={sourceInputId}
-                placeholder="Contoh: Gaji Utama, Freelance"
+                placeholder={
+                  frequency === 'annual'
+                    ? 'Contoh: THR, Bonus Tahunan'
+                    : 'Contoh: Gaji Utama, Freelance'
+                }
                 value={source}
                 onChange={(e) => setSource(e.target.value)}
                 className="h-9 bg-white text-xs sm:text-sm"
               />
             </div>
-            <div className="sm:col-span-4 space-y-1">
-              <Label htmlFor={amountInputId}>Nominal / Bulan (Rp)</Label>
+            <div className="sm:col-span-5 space-y-1">
+              <Label htmlFor={amountInputId}>
+                {frequency === 'annual' ? 'Nominal / Tahun (Rp)' : 'Nominal / Bulan (Rp)'}
+              </Label>
               <Input
                 id={amountInputId}
                 type="number"
                 min={0}
                 step="1"
-                placeholder="10000000"
+                placeholder={frequency === 'annual' ? '15000000' : '10000000'}
                 value={amountStr}
                 onChange={(e) => setAmountStr(e.target.value)}
                 className="h-9 bg-white tabular-nums text-xs sm:text-sm"
@@ -126,19 +249,24 @@ export function IncomeSection({
               </Button>
             </div>
           </div>
+
+          {annualPreview ? (
+            <p className="text-[11px] font-medium text-[#B45309] tabular-nums">
+              {annualPreview}
+            </p>
+          ) : null}
+
           {error ? <p className="text-xs text-[#BE123C]">{error}</p> : null}
         </form>
 
-        {incomes.length === 0 ? (
+        {summary.incomesWithMonthly.length === 0 ? (
           <div className="rounded-xl border border-dashed border-slate-200 p-4 text-center text-xs text-slate-500">
-            Belum ada sumber income di plan ini. Tambahkan pemasukan bulanan di atas.
+            Belum ada sumber income di plan ini. Tambahkan pemasukan bulanan atau tahunan di atas.
           </div>
         ) : (
           <div className="space-y-2">
-            {incomes.map((inc) => {
+            {summary.incomesWithMonthly.map((inc) => {
               const isEditing = editingId === inc.id;
-              const share =
-                totalIncome > 0 ? Math.round((inc.amount / totalIncome) * 1000) / 10 : 0;
 
               return (
                 <div
@@ -150,9 +278,18 @@ export function IncomeSection({
                       <Input
                         value={editSource}
                         onChange={(e) => setEditSource(e.target.value)}
-                        className="h-8 flex-1 min-w-[140px] text-xs"
+                        className="h-8 flex-1 min-w-[130px] text-xs"
                         aria-label="Edit sumber income"
                       />
+                      <select
+                        value={editFreq}
+                        onChange={(e) => setEditFreq(e.target.value as IncomeFrequency)}
+                        className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-xs text-slate-800"
+                        aria-label="Edit frekuensi income"
+                      >
+                        <option value="monthly">Monthly</option>
+                        <option value="annual">Tahunan</option>
+                      </select>
                       <Input
                         type="number"
                         min={0}
@@ -187,17 +324,40 @@ export function IncomeSection({
                     </div>
                   ) : (
                     <>
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-medium text-slate-900">
-                          {inc.source}
-                        </p>
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="truncate text-sm font-medium text-slate-900">
+                            {inc.source}
+                          </span>
+                          <Badge
+                            variant={inc.frequency === 'annual' ? 'amber' : 'indigo'}
+                            className="px-2 py-0.5 text-[11px]"
+                          >
+                            {inc.frequency === 'annual' ? (
+                              <>
+                                <Gift className="h-3 w-3" />
+                                Tahunan
+                              </>
+                            ) : (
+                              <>
+                                <Repeat className="h-3 w-3" />
+                                Monthly
+                              </>
+                            )}
+                          </Badge>
+                        </div>
                         <p className="text-xs text-slate-500 tabular-nums">
-                          {share.toFixed(1)}% dari total income plan
+                          {inc.frequency === 'annual'
+                            ? `≈ ${formatIDR(inc.monthlyEquivalent)}/bln • ${inc.sharePercent.toFixed(1)}% dari rata-rata income`
+                            : `${inc.sharePercent.toFixed(1)}% dari total income plan`}
                         </p>
                       </div>
                       <div className="flex items-center gap-1.5">
                         <span className="text-sm font-semibold text-[#0F766E] tabular-nums">
                           {formatIDR(inc.amount)}
+                          <span className="text-xs font-normal text-slate-500">
+                            {inc.frequency === 'annual' ? '/thn' : '/bln'}
+                          </span>
                         </span>
                         <Button
                           type="button"

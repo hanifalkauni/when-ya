@@ -2,11 +2,13 @@
 
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
-import type {
-  LocalGoal,
-  LocalIncome,
-  LocalOutcome,
-  LocalScenarioPlan,
+import {
+  mergeCopiedPlanItems,
+  type CopyListMode,
+  type LocalGoal,
+  type LocalIncome,
+  type LocalOutcome,
+  type LocalScenarioPlan,
 } from '@/lib/finance/local-plan';
 
 export const LOCAL_PLAN_STORAGE_KEY = 'when-ya:local-plan:v1';
@@ -43,7 +45,18 @@ export interface LocalPlanState extends LocalPlanPersistedData {
     patch: Partial<Omit<LocalOutcome, 'id'>>
   ) => void;
   removeOutcome: (planId: string, outcomeId: string) => void;
+  toggleOutcomeEnabled: (planId: string, outcomeId: string) => void;
   upsertGoalOutcome: (planId: string, goalId: string, monthlyAmount: number) => void;
+  copyIncomesFromPlan: (
+    targetPlanId: string,
+    sourcePlanId: string,
+    mode: CopyListMode
+  ) => number;
+  copyOutcomesFromPlan: (
+    targetPlanId: string,
+    sourcePlanId: string,
+    mode: CopyListMode
+  ) => number;
 
   resetSample: () => void;
   clearAll: () => void;
@@ -290,10 +303,15 @@ export const useLocalPlanStore = create<LocalPlanState>()(
 
       addIncome: (planId, input) => {
         const id = makeId('inc');
+        const normalized: LocalIncome = {
+          ...input,
+          frequency: input.frequency ?? 'monthly',
+          id,
+        };
         set((state) => ({
           plans: state.plans.map((plan) =>
             plan.id === planId
-              ? { ...plan, incomes: [...plan.incomes, { ...input, id }] }
+              ? { ...plan, incomes: [...plan.incomes, normalized] }
               : plan
           ),
         }));
@@ -335,6 +353,7 @@ export const useLocalPlanStore = create<LocalPlanState>()(
           frequency: input.frequency ?? 'monthly',
           valueMode,
           percent: valueMode === 'percent' ? input.percent : undefined,
+          enabled: input.enabled ?? true,
           id,
         };
         set((state) => ({
@@ -374,6 +393,23 @@ export const useLocalPlanStore = create<LocalPlanState>()(
         }));
       },
 
+      toggleOutcomeEnabled: (planId, outcomeId) => {
+        set((state) => ({
+          plans: state.plans.map((plan) =>
+            plan.id === planId
+              ? {
+                  ...plan,
+                  outcomes: plan.outcomes.map((out) =>
+                    out.id === outcomeId
+                      ? { ...out, enabled: out.enabled === false }
+                      : out
+                  ),
+                }
+              : plan
+          ),
+        }));
+      },
+
       upsertGoalOutcome: (planId, goalId, monthlyAmount) => {
         const goal = get().goals.find((g) => g.id === goalId);
         const goalTitle = goal?.title ?? 'Target Financial Goal';
@@ -400,6 +436,7 @@ export const useLocalPlanStore = create<LocalPlanState>()(
                         frequency: 'monthly',
                         valueMode: 'nominal',
                         percent: undefined,
+                        enabled: true,
                       }
                     : o
                 ),
@@ -416,6 +453,7 @@ export const useLocalPlanStore = create<LocalPlanState>()(
                   type: 'goal',
                   frequency: 'monthly',
                   valueMode: 'nominal',
+                  enabled: true,
                   goalId,
                   amount: safeAmount,
                 },
@@ -423,6 +461,56 @@ export const useLocalPlanStore = create<LocalPlanState>()(
             };
           }),
         }));
+      },
+
+      copyIncomesFromPlan: (targetPlanId, sourcePlanId, mode) => {
+        if (targetPlanId === sourcePlanId) return 0;
+        const { plans } = get();
+        const sourcePlan = plans.find((p) => p.id === sourcePlanId);
+        const targetPlan = plans.find((p) => p.id === targetPlanId);
+        if (!sourcePlan || !targetPlan || sourcePlan.incomes.length === 0) return 0;
+        const copiedCount = sourcePlan.incomes.length;
+        set((state) => ({
+          plans: state.plans.map((plan) =>
+            plan.id === targetPlanId
+              ? {
+                  ...plan,
+                  incomes: mergeCopiedPlanItems(
+                    plan.incomes,
+                    sourcePlan.incomes,
+                    mode,
+                    () => makeId('inc')
+                  ),
+                }
+              : plan
+          ),
+        }));
+        return copiedCount;
+      },
+
+      copyOutcomesFromPlan: (targetPlanId, sourcePlanId, mode) => {
+        if (targetPlanId === sourcePlanId) return 0;
+        const { plans } = get();
+        const sourcePlan = plans.find((p) => p.id === sourcePlanId);
+        const targetPlan = plans.find((p) => p.id === targetPlanId);
+        if (!sourcePlan || !targetPlan || sourcePlan.outcomes.length === 0) return 0;
+        const copiedCount = sourcePlan.outcomes.length;
+        set((state) => ({
+          plans: state.plans.map((plan) =>
+            plan.id === targetPlanId
+              ? {
+                  ...plan,
+                  outcomes: mergeCopiedPlanItems(
+                    plan.outcomes,
+                    sourcePlan.outcomes,
+                    mode,
+                    () => makeId('out')
+                  ),
+                }
+              : plan
+          ),
+        }));
+        return copiedCount;
       },
 
       resetSample: () => {

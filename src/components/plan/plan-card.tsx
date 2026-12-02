@@ -206,10 +206,17 @@ export function PlanCard({
         {/* 4-Metric Plan Summary Strip */}
         <div className="mt-3 grid grid-cols-2 gap-2.5 lg:grid-cols-4">
           <div className="rounded-xl border border-slate-200 bg-white px-3 py-2">
-            <p className="text-[11px] font-medium text-slate-500">Income Bulanan</p>
+            <p className="text-[11px] font-medium text-slate-500">
+              {summary.totalAnnualIncome > 0 ? 'Rata-rata Income / Bln' : 'Income Bulanan'}
+            </p>
             <p className="text-sm font-semibold text-[#0F766E] tabular-nums">
               {formatIDR(summary.totalIncome)}
             </p>
+            {summary.totalAnnualIncome > 0 ? (
+              <p className="mt-0.5 text-[10px] text-slate-500 tabular-nums">
+                Rutin {formatIDR(summary.totalMonthlyIncome)} + {formatIDR(summary.totalAnnualIncome)}/thn
+              </p>
+            ) : null}
           </div>
 
           <div className="rounded-xl border border-slate-200 bg-white px-3 py-2">
@@ -248,11 +255,7 @@ export function PlanCard({
       {!isCollapsed ? (
         <CardContent className="space-y-5 pt-5">
           <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-            <IncomeSection
-              planId={plan.id}
-              incomes={plan.incomes}
-              totalIncome={summary.totalIncome}
-            />
+            <IncomeSection planId={plan.id} summary={summary} />
             <OutcomeSection
               planId={plan.id}
               summary={summary}

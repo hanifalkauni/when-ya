@@ -3,7 +3,9 @@ import { simulateRoadmap } from './engine';
 import type { GoalCategory, SimGoalInput } from './types';
 
 export type OutcomeFrequency = 'monthly' | 'one_time';
+export type IncomeFrequency = 'monthly' | 'annual';
 export type OutcomeValueMode = 'nominal' | 'percent';
+export type CopyListMode = 'append' | 'replace';
 
 export interface LocalGoal {
   id: string;
@@ -17,7 +19,14 @@ export interface LocalGoal {
 export interface LocalIncome {
   id: string;
   source: string;
+  frequency?: IncomeFrequency;
   amount: number;
+}
+
+export interface IncomeWithMonthly extends LocalIncome {
+  frequency: IncomeFrequency;
+  monthlyEquivalent: number;
+  sharePercent: number;
 }
 
 export interface LocalOutcome {
@@ -29,6 +38,7 @@ export interface LocalOutcome {
   percent?: number;
   goalId?: string;
   amount: number;
+  enabled?: boolean;
 }
 
 export interface OutcomeWithPercent extends LocalOutcome {
@@ -37,6 +47,7 @@ export interface OutcomeWithPercent extends LocalOutcome {
   percent?: number;
   percentOfIncome: number;
   goalTitle?: string;
+  enabled: boolean;
 }
 
 export interface EstimatedLocalGoal {
@@ -56,6 +67,10 @@ export interface EstimatedLocalGoal {
 
 export interface LocalPlanSummary {
   totalIncome: number;
+  totalMonthlyIncome: number;
+  totalAnnualIncome: number;
+  totalAnnualIncomeMonthlyEquivalent: number;
+  incomesWithMonthly: IncomeWithMonthly[];
   totalExpenseOutcome: number;
   totalMonthlyExpenseOutcome: number;
   totalOneTimeExpenseOutcome: number;
@@ -75,6 +90,7 @@ export interface LocalPlanSummary {
   outcomesWithPercent: OutcomeWithPercent[];
   estimatedGoals: EstimatedLocalGoal[];
   unbudgetedGoalCount: number;
+  inactiveOutcomeCount: number;
   goalBudgetMap: Record<string, number>;
   goalOneTimeMap: Record<string, number>;
 }
@@ -96,6 +112,19 @@ export function resolveOutcomeAmount(item: LocalOutcome, totalIncome: number): n
   return Math.max(0, Math.round(item.amount));
 }
 
+export function mergeCopiedPlanItems<T extends { id: string }>(
+  target: T[],
+  source: T[],
+  mode: CopyListMode,
+  createId: () => string
+): T[] {
+  const cloned = source.map((item) => ({
+    ...item,
+    id: createId(),
+  }));
+  return mode === 'replace' ? cloned : [...target, ...cloned];
+}
+
 export function computeLocalPlanSummary(params: {
   goals: LocalGoal[];
   incomes: LocalIncome[];
@@ -104,7 +133,37 @@ export function computeLocalPlanSummary(params: {
 }): LocalPlanSummary {
   const { goals, incomes, outcomes, todayIso } = params;
 
-  const totalIncome = incomes.reduce((sum, inc) => sum + Math.max(0, Math.round(inc.amount)), 0);
+  let totalMonthlyIncome = 0;
+  let totalAnnualIncome = 0;
+  let totalAnnualIncomeMonthlyEquivalent = 0;
+
+  const baseIncomes = incomes.map((inc) => {
+    const frequency: IncomeFrequency = inc.frequency ?? 'monthly';
+    const safeAmount = Math.max(0, Math.round(inc.amount));
+    const monthlyEquivalent =
+      frequency === 'annual' ? Math.round(safeAmount / 12) : safeAmount;
+
+    if (frequency === 'annual') {
+      totalAnnualIncome += safeAmount;
+      totalAnnualIncomeMonthlyEquivalent += monthlyEquivalent;
+    } else {
+      totalMonthlyIncome += safeAmount;
+    }
+
+    return {
+      ...inc,
+      frequency,
+      amount: safeAmount,
+      monthlyEquivalent,
+    };
+  });
+
+  const totalIncome = totalMonthlyIncome + totalAnnualIncomeMonthlyEquivalent;
+  const incomesWithMonthly: IncomeWithMonthly[] = baseIncomes.map((inc) => ({
+    ...inc,
+    sharePercent: calcPercent(inc.monthlyEquivalent, totalIncome),
+  }));
+
   const goalMap = new Map(goals.map((g) => [g.id, g]));
 
   let totalMonthlyExpenseOutcome = 0;
@@ -112,10 +171,12 @@ export function computeLocalPlanSummary(params: {
   let totalGoalOutcome = 0;
   let totalMonthlyOutcome = 0;
   let totalOneTimeOutcome = 0;
+  let inactiveOutcomeCount = 0;
   const goalBudgetMap: Record<string, number> = {};
   const goalOneTimeMap: Record<string, number> = {};
 
   const outcomesWithPercent: OutcomeWithPercent[] = outcomes.map((item) => {
+    const enabled = item.enabled !== false;
     const valueMode: OutcomeValueMode = item.valueMode ?? 'nominal';
     const normalizedPercent =
       valueMode === 'percent' && typeof item.percent === 'number' && Number.isFinite(item.percent)
@@ -125,27 +186,32 @@ export function computeLocalPlanSummary(params: {
     const frequency: OutcomeFrequency = item.frequency ?? 'monthly';
     const linkedGoal = item.type === 'goal' && item.goalId ? goalMap.get(item.goalId) : undefined;
 
-    if (frequency === 'one_time') {
-      totalOneTimeOutcome += safeAmount;
+    if (!enabled) {
+      inactiveOutcomeCount++;
     } else {
-      totalMonthlyOutcome += safeAmount;
-    }
-
-    if (item.type === 'goal' && linkedGoal) {
-      totalGoalOutcome += safeAmount;
       if (frequency === 'one_time') {
-        goalOneTimeMap[linkedGoal.id] = (goalOneTimeMap[linkedGoal.id] ?? 0) + safeAmount;
+        totalOneTimeOutcome += safeAmount;
       } else {
-        goalBudgetMap[linkedGoal.id] = (goalBudgetMap[linkedGoal.id] ?? 0) + safeAmount;
+        totalMonthlyOutcome += safeAmount;
       }
-    } else if (frequency === 'one_time') {
-      totalOneTimeExpenseOutcome += safeAmount;
-    } else {
-      totalMonthlyExpenseOutcome += safeAmount;
+
+      if (item.type === 'goal' && linkedGoal) {
+        totalGoalOutcome += safeAmount;
+        if (frequency === 'one_time') {
+          goalOneTimeMap[linkedGoal.id] = (goalOneTimeMap[linkedGoal.id] ?? 0) + safeAmount;
+        } else {
+          goalBudgetMap[linkedGoal.id] = (goalBudgetMap[linkedGoal.id] ?? 0) + safeAmount;
+        }
+      } else if (frequency === 'one_time') {
+        totalOneTimeExpenseOutcome += safeAmount;
+      } else {
+        totalMonthlyExpenseOutcome += safeAmount;
+      }
     }
 
     return {
       ...item,
+      enabled,
       frequency,
       valueMode,
       percent: normalizedPercent,
@@ -221,6 +287,10 @@ export function computeLocalPlanSummary(params: {
 
   return {
     totalIncome,
+    totalMonthlyIncome,
+    totalAnnualIncome,
+    totalAnnualIncomeMonthlyEquivalent,
+    incomesWithMonthly,
     totalExpenseOutcome,
     totalMonthlyExpenseOutcome,
     totalOneTimeExpenseOutcome,
@@ -240,6 +310,7 @@ export function computeLocalPlanSummary(params: {
     outcomesWithPercent,
     estimatedGoals,
     unbudgetedGoalCount,
+    inactiveOutcomeCount,
     goalBudgetMap,
     goalOneTimeMap,
   };

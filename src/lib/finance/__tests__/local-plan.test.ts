@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildAiAnalysisContext,
   compareLocalPlans,
   computeLocalPlanSummary,
   mergeCopiedPlanItems,
@@ -518,5 +519,83 @@ describe('Local Budget Planner Engine', () => {
     // 20% of 13,000,000 = 2,600,000
     expect(summary.totalGoalOutcome).toBe(2_600_000);
     expect(summary.remainingCashflow).toBe(10_400_000);
+  });
+
+  it('exports Markdown and JSON AI analysis context with scope, prompt, annual income, and inactive outcome toggles', () => {
+    const plans: LocalScenarioPlan[] = [
+      {
+        id: 'plan-a',
+        name: 'Plan A',
+        incomes: [
+          { id: 'i1', source: 'Gaji', frequency: 'monthly', amount: 12_000_000 },
+          { id: 'i2', source: 'THR', frequency: 'annual', amount: 12_000_000 },
+        ],
+        outcomes: [
+          { id: 'o1', title: 'Biaya Hidup', type: 'expense', frequency: 'monthly', amount: 6_000_000 },
+          { id: 'o2', title: 'Dana Darurat', type: 'goal', frequency: 'monthly', goalId: 'g1', amount: 3_000_000 },
+          { id: 'o3', title: 'Simulasi Gym', type: 'expense', frequency: 'monthly', amount: 500_000, enabled: false },
+        ],
+      },
+      {
+        id: 'plan-b',
+        name: 'Plan B',
+        incomes: [{ id: 'i3', source: 'Gaji', frequency: 'monthly', amount: 15_000_000 }],
+        outcomes: [
+          { id: 'o4', title: 'Dana Darurat', type: 'goal', frequency: 'monthly', goalId: 'g1', amount: 5_000_000 },
+        ],
+      },
+    ];
+
+    const comparison = compareLocalPlans({ goals: [goals[0]!], plans, todayIso: '2026-01-01' });
+
+    const mdAll = buildAiAnalysisContext({
+      goals: [goals[0]!],
+      comparison,
+      todayIso: '2026-01-01',
+    });
+    expect(mdAll).toContain('Instruksi Analisa (Prompt untuk AI)');
+    expect(mdAll).toContain('## 2. Perbandingan Antar Skenario Plan');
+    expect(mdAll).toContain('THR [Tahunan]');
+    expect(mdAll).toContain('[Nonaktif] Simulasi Gym');
+
+    const mdSingleNoPromptNoInactive = buildAiAnalysisContext({
+      goals: [goals[0]!],
+      comparison,
+      todayIso: '2026-01-01',
+      options: {
+        format: 'markdown',
+        selectedPlanId: 'plan-b',
+        includePromptTemplate: false,
+        includeInactiveOutcomes: false,
+      },
+    });
+    expect(mdSingleNoPromptNoInactive).not.toContain('Instruksi Analisa');
+    expect(mdSingleNoPromptNoInactive).not.toContain('Perbandingan Antar Skenario Plan');
+    expect(mdSingleNoPromptNoInactive).toContain('Plan B');
+    expect(mdSingleNoPromptNoInactive).not.toContain('Simulasi Gym');
+
+    const jsonText = buildAiAnalysisContext({
+      goals: [goals[0]!],
+      comparison,
+      todayIso: '2026-01-01',
+      options: {
+        format: 'json',
+        selectedPlanId: 'all',
+        includePromptTemplate: true,
+        includeInactiveOutcomes: true,
+      },
+    });
+    const parsed = JSON.parse(jsonText) as {
+      currency: string;
+      promptInstruction?: string;
+      plans: Array<{ id: string; inactiveOutcomes?: unknown[]; summary: { totalAnnualIncome: number } }>;
+      goalComparison?: unknown[];
+    };
+    expect(parsed.currency).toBe('IDR');
+    expect(parsed.promptInstruction).toBeTruthy();
+    expect(parsed.goalComparison).toHaveLength(1);
+    expect(parsed.plans).toHaveLength(2);
+    expect(parsed.plans[0]!.summary.totalAnnualIncome).toBe(12_000_000);
+    expect(parsed.plans[0]!.inactiveOutcomes).toHaveLength(1);
   });
 });

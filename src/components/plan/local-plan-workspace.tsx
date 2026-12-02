@@ -8,6 +8,7 @@ import {
   Layers,
   Plus,
   RotateCcw,
+  Sparkles,
   Target,
   Trash2,
   Trophy,
@@ -17,6 +18,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { compareLocalPlans, formatIDR, formatIsoDate } from '@/lib/finance';
 import { useLocalPlanStore } from '@/stores/local-plan-store';
+import { AiContextExportPanel } from './ai-context-export-panel';
 import { GoalsSection } from './goals-section';
 import { LocalReverseCalculator } from './local-reverse-calculator';
 import { PlanCard } from './plan-card';
@@ -39,6 +41,7 @@ export function LocalPlanWorkspace() {
     planId: string;
     goalId: string;
   } | null>(null);
+  const [showAiExport, setShowAiExport] = useState(false);
 
   const todayIso = useMemo(() => formatIsoDate(new Date()), []);
 
@@ -125,6 +128,15 @@ export function LocalPlanWorkspace() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <Button
+              type="button"
+              size="sm"
+              variant="indigo"
+              onClick={() => setShowAiExport((v) => !v)}
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              Export AI Context
+            </Button>
             <Button type="button" size="sm" onClick={handleAddPlan}>
               <Plus className="h-3.5 w-3.5" />
               Tambah Plan
@@ -150,6 +162,15 @@ export function LocalPlanWorkspace() {
             </Button>
           </div>
         </header>
+
+        {hasHydrated && showAiExport ? (
+          <AiContextExportPanel
+            goals={goals}
+            comparison={comparison}
+            todayIso={todayIso}
+            onClose={() => setShowAiExport(false)}
+          />
+        ) : null}
 
         {!hasHydrated ? (
           <Card>

@@ -3,6 +3,7 @@ import { simulateRoadmap } from './engine';
 import type { GoalCategory, SimGoalInput } from './types';
 
 export type OutcomeFrequency = 'monthly' | 'one_time';
+export type OutcomeValueMode = 'nominal' | 'percent';
 
 export interface LocalGoal {
   id: string;
@@ -24,12 +25,16 @@ export interface LocalOutcome {
   title: string;
   type: 'expense' | 'goal';
   frequency?: OutcomeFrequency;
+  valueMode?: OutcomeValueMode;
+  percent?: number;
   goalId?: string;
   amount: number;
 }
 
 export interface OutcomeWithPercent extends LocalOutcome {
   frequency: OutcomeFrequency;
+  valueMode: OutcomeValueMode;
+  percent?: number;
   percentOfIncome: number;
   goalTitle?: string;
 }
@@ -79,6 +84,18 @@ function calcPercent(amount: number, totalIncome: number): number {
   return Math.round((amount / totalIncome) * 1000) / 10;
 }
 
+export function resolveOutcomeAmount(item: LocalOutcome, totalIncome: number): number {
+  if (
+    item.valueMode === 'percent' &&
+    typeof item.percent === 'number' &&
+    Number.isFinite(item.percent)
+  ) {
+    if (totalIncome <= 0) return 0;
+    return Math.max(0, Math.round((totalIncome * Math.max(0, item.percent)) / 100));
+  }
+  return Math.max(0, Math.round(item.amount));
+}
+
 export function computeLocalPlanSummary(params: {
   goals: LocalGoal[];
   incomes: LocalIncome[];
@@ -99,7 +116,12 @@ export function computeLocalPlanSummary(params: {
   const goalOneTimeMap: Record<string, number> = {};
 
   const outcomesWithPercent: OutcomeWithPercent[] = outcomes.map((item) => {
-    const safeAmount = Math.max(0, Math.round(item.amount));
+    const valueMode: OutcomeValueMode = item.valueMode ?? 'nominal';
+    const normalizedPercent =
+      valueMode === 'percent' && typeof item.percent === 'number' && Number.isFinite(item.percent)
+        ? Math.max(0, Math.round(item.percent * 100) / 100)
+        : undefined;
+    const safeAmount = resolveOutcomeAmount(item, totalIncome);
     const frequency: OutcomeFrequency = item.frequency ?? 'monthly';
     const linkedGoal = item.type === 'goal' && item.goalId ? goalMap.get(item.goalId) : undefined;
 
@@ -125,6 +147,8 @@ export function computeLocalPlanSummary(params: {
     return {
       ...item,
       frequency,
+      valueMode,
+      percent: normalizedPercent,
       amount: safeAmount,
       percentOfIncome: calcPercent(safeAmount, totalIncome),
       goalTitle: linkedGoal?.title,

@@ -248,4 +248,124 @@ describe('Local Budget Planner Engine', () => {
     expect(result.goalRows[0]!.fastestPlanId).toBe('plan-overbudget');
     expect(result.bestOverallPlanId).toBe('plan-healthy');
   });
+
+  it('resolves percentage-based outcomes dynamically from totalIncome', () => {
+    const percentOutcomes: LocalOutcome[] = [
+      {
+        id: 'o-exp',
+        title: 'Biaya Hidup',
+        type: 'expense',
+        frequency: 'monthly',
+        valueMode: 'percent',
+        percent: 50,
+        amount: 0,
+      },
+      {
+        id: 'o-goal',
+        title: 'Nabung Dana Darurat',
+        type: 'goal',
+        frequency: 'monthly',
+        valueMode: 'percent',
+        percent: 25,
+        goalId: 'g1',
+        amount: 0,
+      },
+    ];
+
+    const summary = computeLocalPlanSummary({
+      goals: [goals[0]!],
+      incomes: [{ id: 'i1', source: 'Gaji', amount: 20_000_000 }],
+      outcomes: percentOutcomes,
+      todayIso: '2026-01-01',
+    });
+
+    expect(summary.totalMonthlyExpenseOutcome).toBe(10_000_000);
+    expect(summary.totalGoalOutcome).toBe(5_000_000);
+    expect(summary.remainingCashflow).toBe(5_000_000);
+    expect(summary.outcomesWithPercent[0]!.valueMode).toBe('percent');
+    expect(summary.outcomesWithPercent[0]!.percent).toBe(50);
+    expect(summary.outcomesWithPercent[1]!.amount).toBe(5_000_000);
+    expect(summary.estimatedGoals[0]!.monthsNeeded).toBe(4); // (30M - 10M) / 5M = 4
+  });
+
+  it('scales identical percentage outcomes across plans with different incomes in compareLocalPlans', () => {
+    const sharedPercentOutcomes: LocalOutcome[] = [
+      {
+        id: 'o1',
+        title: 'Biaya Hidup 40%',
+        type: 'expense',
+        frequency: 'monthly',
+        valueMode: 'percent',
+        percent: 40,
+        amount: 0,
+      },
+      {
+        id: 'o2',
+        title: 'Dana Darurat 25%',
+        type: 'goal',
+        frequency: 'monthly',
+        valueMode: 'percent',
+        percent: 25,
+        goalId: 'g1',
+        amount: 0,
+      },
+    ];
+
+    const plans: LocalScenarioPlan[] = [
+      {
+        id: 'plan-low',
+        name: 'Plan Income 8jt',
+        incomes: [{ id: 'i1', source: 'Gaji', amount: 8_000_000 }],
+        outcomes: sharedPercentOutcomes,
+      },
+      {
+        id: 'plan-high',
+        name: 'Plan Income 20jt',
+        incomes: [{ id: 'i2', source: 'Gaji + Bonus', amount: 20_000_000 }],
+        outcomes: sharedPercentOutcomes,
+      },
+    ];
+
+    const comparison = compareLocalPlans({
+      goals: [goals[0]!],
+      plans,
+      todayIso: '2026-01-01',
+    });
+
+    const row = comparison.goalRows[0]!;
+    const lowCell = row.cells.find((c) => c.planId === 'plan-low')!;
+    const highCell = row.cells.find((c) => c.planId === 'plan-high')!;
+
+    expect(lowCell.monthlyBudget).toBe(2_000_000); // 25% of 8M -> 10 months
+    expect(highCell.monthlyBudget).toBe(5_000_000); // 25% of 20M -> 4 months
+    expect(lowCell.monthsNeeded).toBe(10);
+    expect(highCell.monthsNeeded).toBe(4);
+    expect(row.fastestPlanId).toBe('plan-high');
+    expect(highCell.isFastest).toBe(true);
+    expect(comparison.bestOverallPlanId).toBe('plan-high');
+  });
+
+  it('resolves percentage outcomes safely to 0 when totalIncome is 0', () => {
+    const summary = computeLocalPlanSummary({
+      goals: [goals[0]!],
+      incomes: [],
+      outcomes: [
+        {
+          id: 'o1',
+          title: 'Biaya Hidup 30%',
+          type: 'expense',
+          frequency: 'monthly',
+          valueMode: 'percent',
+          percent: 30,
+          amount: 1_000_000,
+        },
+      ],
+      todayIso: '2026-01-01',
+    });
+
+    expect(summary.totalIncome).toBe(0);
+    expect(summary.totalOutcome).toBe(0);
+    expect(summary.outcomesWithPercent[0]!.amount).toBe(0);
+    expect(summary.isOverBudget).toBe(false);
+  });
 });

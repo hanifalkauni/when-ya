@@ -18,11 +18,13 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input, Label } from '@/components/ui/input';
 import { formatIDR } from '@/lib/finance/format';
-import type {
-  LocalGoal,
-  LocalPlanSummary,
-  OutcomeFrequency,
-  OutcomeWithPercent,
+import {
+  resolveOutcomeAmount,
+  type LocalGoal,
+  type LocalPlanSummary,
+  type OutcomeFrequency,
+  type OutcomeValueMode,
+  type OutcomeWithPercent,
 } from '@/lib/finance/local-plan';
 import { useLocalPlanStore } from '@/stores/local-plan-store';
 
@@ -45,14 +47,16 @@ export function OutcomeSection({
 
   const [type, setType] = useState<'expense' | 'goal'>('expense');
   const [frequency, setFrequency] = useState<OutcomeFrequency>('monthly');
+  const [valueMode, setValueMode] = useState<OutcomeValueMode>('nominal');
   const [goalId, setGoalId] = useState<string>(goals[0]?.id ?? '');
   const [title, setTitle] = useState('');
-  const [amountStr, setAmountStr] = useState('');
+  const [valueStr, setValueStr] = useState('');
   const [error, setError] = useState<string | null>(null);
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState('');
-  const [editAmountStr, setEditAmountStr] = useState('');
+  const [editValueMode, setEditValueMode] = useState<OutcomeValueMode>('nominal');
+  const [editValueStr, setEditValueStr] = useState('');
   const [editFreq, setEditFreq] = useState<OutcomeFrequency>('monthly');
 
   useEffect(() => {
@@ -72,13 +76,66 @@ export function OutcomeSection({
     }
   }, [type, goalId, goals]);
 
+  const handleValueModeChange = (nextMode: OutcomeValueMode) => {
+    if (nextMode === valueMode) return;
+    const currentNum = Number(valueStr);
+    if (Number.isFinite(currentNum) && currentNum > 0 && summary.totalIncome > 0) {
+      if (nextMode === 'percent') {
+        const pct = Math.round((currentNum / summary.totalIncome) * 1000) / 10;
+        setValueStr(String(pct));
+      } else {
+        const nom = Math.round((summary.totalIncome * currentNum) / 100);
+        setValueStr(String(nom));
+      }
+    }
+    setValueMode(nextMode);
+    setError(null);
+  };
+
+  const handleEditValueModeChange = (nextMode: OutcomeValueMode) => {
+    if (nextMode === editValueMode) return;
+    const currentNum = Number(editValueStr);
+    if (Number.isFinite(currentNum) && currentNum > 0 && summary.totalIncome > 0) {
+      if (nextMode === 'percent') {
+        const pct = Math.round((currentNum / summary.totalIncome) * 1000) / 10;
+        setEditValueStr(String(pct));
+      } else {
+        const nom = Math.round((summary.totalIncome * currentNum) / 100);
+        setEditValueStr(String(nom));
+      }
+    }
+    setEditValueMode(nextMode);
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const amount = Number(amountStr);
-    if (!Number.isFinite(amount) || amount <= 0) {
+    const parsed = Number(valueStr);
+    if (valueMode === 'percent') {
+      if (!Number.isFinite(parsed) || parsed <= 0 || parsed > 1000) {
+        setError('Persentase outcome harus lebih besar dari 0% (maksimal 1000%).');
+        return;
+      }
+    } else if (!Number.isFinite(parsed) || parsed <= 0) {
       setError('Nominal outcome harus lebih besar dari 0.');
       return;
     }
+
+    const normalizedPercent =
+      valueMode === 'percent' ? Math.round(parsed * 100) / 100 : undefined;
+    const resolvedAmount =
+      valueMode === 'percent'
+        ? resolveOutcomeAmount(
+            {
+              id: '',
+              title: '',
+              type,
+              valueMode: 'percent',
+              percent: normalizedPercent,
+              amount: 0,
+            },
+            summary.totalIncome
+          )
+        : Math.round(parsed);
 
     if (type === 'goal') {
       const selectedGoal = goals.find((g) => g.id === goalId);
@@ -91,8 +148,10 @@ export function OutcomeSection({
         title: resolvedTitle,
         type: 'goal',
         frequency,
+        valueMode,
+        percent: normalizedPercent,
         goalId: selectedGoal.id,
-        amount: Math.round(amount),
+        amount: resolvedAmount,
       });
       if (preselectedGoalId) onClearPreselectedGoal();
     } else {
@@ -105,33 +164,78 @@ export function OutcomeSection({
         title: trimmed,
         type: 'expense',
         frequency,
-        amount: Math.round(amount),
+        valueMode,
+        percent: normalizedPercent,
+        amount: resolvedAmount,
       });
     }
 
     setTitle('');
-    setAmountStr('');
+    setValueStr('');
     setError(null);
   };
 
   const startEdit = (item: OutcomeWithPercent) => {
     setEditingId(item.id);
     setEditTitle(item.title);
-    setEditAmountStr(String(item.amount));
     setEditFreq(item.frequency);
+    setEditValueMode(item.valueMode);
+    setEditValueStr(
+      item.valueMode === 'percent'
+        ? String(item.percent ?? item.percentOfIncome)
+        : String(item.amount)
+    );
   };
 
   const saveEdit = (outcomeId: string) => {
     const trimmed = editTitle.trim();
-    const amount = Number(editAmountStr);
-    if (!trimmed || !Number.isFinite(amount) || amount <= 0) return;
+    const parsed = Number(editValueStr);
+    if (!trimmed || !Number.isFinite(parsed) || parsed <= 0) return;
+    if (editValueMode === 'percent' && parsed > 1000) return;
+
+    const normalizedPercent =
+      editValueMode === 'percent' ? Math.round(parsed * 100) / 100 : undefined;
+    const resolvedAmount =
+      editValueMode === 'percent'
+        ? resolveOutcomeAmount(
+            {
+              id: outcomeId,
+              title: trimmed,
+              type: 'expense',
+              valueMode: 'percent',
+              percent: normalizedPercent,
+              amount: 0,
+            },
+            summary.totalIncome
+          )
+        : Math.round(parsed);
+
     updateOutcome(planId, outcomeId, {
       title: trimmed,
-      amount: Math.round(amount),
       frequency: editFreq,
+      valueMode: editValueMode,
+      percent: normalizedPercent,
+      amount: resolvedAmount,
     });
     setEditingId(null);
   };
+
+  const parsedInput = Number(valueStr);
+  const previewText = (() => {
+    if (!Number.isFinite(parsedInput) || parsedInput <= 0) return null;
+    if (valueMode === 'percent') {
+      if (summary.totalIncome <= 0) {
+        return 'Isi Income dulu agar nominal Rp terhitung (persentase tetap disimpan)';
+      }
+      const resolved = Math.round((summary.totalIncome * parsedInput) / 100);
+      return `= ${formatIDR(resolved)} (otomatis mengikuti income plan)`;
+    }
+    if (summary.totalIncome > 0) {
+      const pct = Math.round((parsedInput / summary.totalIncome) * 1000) / 10;
+      return `≈ ${pct.toFixed(1)}% dari income plan`;
+    }
+    return null;
+  })();
 
   const typeSelectId = `out-type-${planId}`;
   const freqSelectId = `out-freq-${planId}`;
@@ -282,7 +386,7 @@ export function OutcomeSection({
           ) : null}
 
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-12 sm:items-end">
-            <div className="sm:col-span-6 space-y-1">
+            <div className="sm:col-span-5 space-y-1">
               <Label htmlFor={titleInputId}>
                 {type === 'goal' ? 'Label Alokasi Goal' : 'Nama Pengeluaran'}
               </Label>
@@ -301,16 +405,49 @@ export function OutcomeSection({
               />
             </div>
 
-            <div className="sm:col-span-4 space-y-1">
-              <Label htmlFor={amountInputId}>Nominal (Rp)</Label>
+            <div className="sm:col-span-5 space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <Label htmlFor={amountInputId}>
+                  {valueMode === 'percent' ? 'Persentase (%)' : 'Nominal (Rp)'}
+                </Label>
+                <div
+                  role="group"
+                  aria-label="Mode input nilai outcome"
+                  className="inline-flex rounded-md bg-slate-200/80 p-0.5 text-[11px]"
+                >
+                  <button
+                    type="button"
+                    onClick={() => handleValueModeChange('nominal')}
+                    className={`rounded px-1.5 py-0.5 transition-colors cursor-pointer ${
+                      valueMode === 'nominal'
+                        ? 'bg-white font-semibold text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Rp
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleValueModeChange('percent')}
+                    className={`rounded px-1.5 py-0.5 transition-colors cursor-pointer ${
+                      valueMode === 'percent'
+                        ? 'bg-white font-semibold text-[#0F766E] shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    %
+                  </button>
+                </div>
+              </div>
               <Input
                 id={amountInputId}
                 type="number"
                 min={0}
-                step={50000}
-                placeholder="2000000"
-                value={amountStr}
-                onChange={(e) => setAmountStr(e.target.value)}
+                max={valueMode === 'percent' ? 1000 : undefined}
+                step={valueMode === 'percent' ? 0.5 : 50000}
+                placeholder={valueMode === 'percent' ? '20' : '2000000'}
+                value={valueStr}
+                onChange={(e) => setValueStr(e.target.value)}
                 className="h-9 bg-white tabular-nums text-xs sm:text-sm"
               />
             </div>
@@ -322,6 +459,12 @@ export function OutcomeSection({
               </Button>
             </div>
           </div>
+
+          {previewText ? (
+            <p className="text-[11px] font-medium text-[#0F766E] tabular-nums">
+              {previewText}
+            </p>
+          ) : null}
 
           {error ? <p className="text-xs text-[#BE123C]">{error}</p> : null}
         </form>
@@ -358,14 +501,47 @@ export function OutcomeSection({
                         <option value="monthly">Monthly</option>
                         <option value="one_time">One-Time</option>
                       </select>
+                      <div
+                        role="group"
+                        aria-label="Edit mode nilai outcome"
+                        className="inline-flex h-8 items-center rounded-lg bg-slate-100 p-0.5 text-xs"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => handleEditValueModeChange('nominal')}
+                          className={`rounded-md px-2 py-1 transition-colors cursor-pointer ${
+                            editValueMode === 'nominal'
+                              ? 'bg-white font-semibold text-slate-900 shadow-xs'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          Rp
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleEditValueModeChange('percent')}
+                          className={`rounded-md px-2 py-1 transition-colors cursor-pointer ${
+                            editValueMode === 'percent'
+                              ? 'bg-white font-semibold text-[#0F766E] shadow-xs'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          %
+                        </button>
+                      </div>
                       <Input
                         type="number"
                         min={0}
-                        step={50000}
-                        value={editAmountStr}
-                        onChange={(e) => setEditAmountStr(e.target.value)}
+                        max={editValueMode === 'percent' ? 1000 : undefined}
+                        step={editValueMode === 'percent' ? 0.5 : 50000}
+                        value={editValueStr}
+                        onChange={(e) => setEditValueStr(e.target.value)}
                         className="h-8 w-28 tabular-nums text-xs"
-                        aria-label="Edit nominal outcome"
+                        aria-label={
+                          editValueMode === 'percent'
+                            ? 'Edit persentase outcome'
+                            : 'Edit nominal outcome'
+                        }
                       />
                       <div className="flex items-center gap-1">
                         <Button
@@ -425,7 +601,16 @@ export function OutcomeSection({
                           </Badge>
                         </div>
                         <p className="text-xs text-slate-500 tabular-nums">
-                          {item.percentOfIncome.toFixed(1)}% dari income plan
+                          {item.valueMode === 'percent' ? (
+                            <>
+                              <span className="font-medium text-[#0F766E]">
+                                {item.percent ?? item.percentOfIncome}% dari income (otomatis)
+                              </span>
+                              {summary.totalIncome <= 0 ? ' — isi Income dulu' : ''}
+                            </>
+                          ) : (
+                            `${item.percentOfIncome.toFixed(1)}% dari income plan`
+                          )}
                         </p>
                       </div>
 

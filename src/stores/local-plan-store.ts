@@ -329,9 +329,12 @@ export const useLocalPlanStore = create<LocalPlanState>()(
 
       addOutcome: (planId, input) => {
         const id = makeId('out');
+        const valueMode = input.valueMode ?? 'nominal';
         const normalized: LocalOutcome = {
           ...input,
           frequency: input.frequency ?? 'monthly',
+          valueMode,
+          percent: valueMode === 'percent' ? input.percent : undefined,
           id,
         };
         set((state) => ({
@@ -391,7 +394,13 @@ export const useLocalPlanStore = create<LocalPlanState>()(
                 ...plan,
                 outcomes: plan.outcomes.map((o, idx) =>
                   idx === existingIndex
-                    ? { ...o, amount: safeAmount, frequency: 'monthly' }
+                    ? {
+                        ...o,
+                        amount: safeAmount,
+                        frequency: 'monthly',
+                        valueMode: 'nominal',
+                        percent: undefined,
+                      }
                     : o
                 ),
               };
@@ -406,6 +415,7 @@ export const useLocalPlanStore = create<LocalPlanState>()(
                   title: `Alokasi ${goalTitle}`,
                   type: 'goal',
                   frequency: 'monthly',
+                  valueMode: 'nominal',
                   goalId,
                   amount: safeAmount,
                 },

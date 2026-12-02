@@ -112,6 +112,13 @@ export function LocalPlanWorkspace() {
                 <ArrowLeft className="h-3.5 w-3.5" />
                 Kembali ke Beranda
               </Link>
+              <span className="text-slate-300">•</span>
+              <Link
+                href="/quick-simulation"
+                className="text-xs font-medium text-slate-500 hover:text-[#4F46E5] hover:underline"
+              >
+                Quick Simulation
+              </Link>
               <Badge variant="emerald">
                 <HardDrive className="h-3 w-3" />
                 Tersimpan di Browser (Local Memory)

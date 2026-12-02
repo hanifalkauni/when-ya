@@ -444,7 +444,7 @@ export function OutcomeSection({
                 type="number"
                 min={0}
                 max={valueMode === 'percent' ? 1000 : undefined}
-                step={valueMode === 'percent' ? 0.5 : 50000}
+                step={valueMode === 'percent' ? 'any' : '1'}
                 placeholder={valueMode === 'percent' ? '20' : '2000000'}
                 value={valueStr}
                 onChange={(e) => setValueStr(e.target.value)}
@@ -533,7 +533,7 @@ export function OutcomeSection({
                         type="number"
                         min={0}
                         max={editValueMode === 'percent' ? 1000 : undefined}
-                        step={editValueMode === 'percent' ? 0.5 : 50000}
+                        step={editValueMode === 'percent' ? 'any' : '1'}
                         value={editValueStr}
                         onChange={(e) => setEditValueStr(e.target.value)}
                         className="h-8 w-28 tabular-nums text-xs"

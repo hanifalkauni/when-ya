@@ -112,7 +112,7 @@ export function IncomeSection({
                 id={amountInputId}
                 type="number"
                 min={0}
-                step={50000}
+                step="1"
                 placeholder="10000000"
                 value={amountStr}
                 onChange={(e) => setAmountStr(e.target.value)}
@@ -156,7 +156,7 @@ export function IncomeSection({
                       <Input
                         type="number"
                         min={0}
-                        step={50000}
+                        step="1"
                         value={editAmountStr}
                         onChange={(e) => setEditAmountStr(e.target.value)}
                         className="h-8 w-32 tabular-nums text-xs"

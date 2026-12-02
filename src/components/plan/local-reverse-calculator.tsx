@@ -171,8 +171,8 @@ export function LocalReverseCalculator({
             <Input
               id="local-rev-target"
               type="number"
-              min="100000"
-              step="500000"
+              min="1"
+              step="1"
               value={targetAmount}
               onChange={(e) => {
                 setSelectedGoalId('custom');
@@ -187,7 +187,7 @@ export function LocalReverseCalculator({
               id="local-rev-bal"
               type="number"
               min="0"
-              step="500000"
+              step="1"
               value={currentBalance}
               onChange={(e) => {
                 setSelectedGoalId('custom');
@@ -203,7 +203,7 @@ export function LocalReverseCalculator({
               type="number"
               min="0"
               max="50"
-              step="0.25"
+              step="any"
               value={yieldPct}
               onChange={(e) => {
                 setSelectedGoalId('custom');

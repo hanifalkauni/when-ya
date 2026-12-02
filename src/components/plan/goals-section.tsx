@@ -153,8 +153,8 @@ export function GoalsSection({
                 <Input
                   id="local-goal-target"
                   type="number"
-                  min="100000"
-                  step="500000"
+                  min="1"
+                  step="1"
                   required
                   value={targetAmount}
                   onChange={(e) => setTargetAmount(e.target.value)}
@@ -166,7 +166,7 @@ export function GoalsSection({
                   id="local-goal-bal"
                   type="number"
                   min="0"
-                  step="500000"
+                  step="1"
                   value={currentBalance}
                   onChange={(e) => setCurrentBalance(e.target.value)}
                 />
@@ -181,7 +181,7 @@ export function GoalsSection({
                   type="number"
                   min="0"
                   max="50"
-                  step="0.25"
+                  step="any"
                   value={yieldPct}
                   onChange={(e) => setYieldPct(e.target.value)}
                 />
@@ -226,8 +226,8 @@ export function GoalsSection({
                     <div className="grid grid-cols-3 gap-2">
                       <Input
                         type="number"
-                        min="100000"
-                        step="500000"
+                        min="1"
+                        step="1"
                         value={editTarget}
                         onChange={(e) => setEditTarget(e.target.value)}
                         aria-label="Edit target amount"
@@ -235,7 +235,7 @@ export function GoalsSection({
                       <Input
                         type="number"
                         min="0"
-                        step="500000"
+                        step="1"
                         value={editBalance}
                         onChange={(e) => setEditBalance(e.target.value)}
                         aria-label="Edit current balance"
@@ -244,7 +244,7 @@ export function GoalsSection({
                         type="number"
                         min="0"
                         max="50"
-                        step="0.25"
+                        step="any"
                         value={editYield}
                         onChange={(e) => setEditYield(e.target.value)}
                         aria-label="Edit annual yield percent"
